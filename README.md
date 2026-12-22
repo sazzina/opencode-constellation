@@ -2,13 +2,15 @@
 
 # ✦ Constellation
 
-**A map of your AI conversations for OpenCode Desktop**
+**A visual knowledge graph for OpenCode Desktop conversations**
 
-[Download the plugin](https://github.com/sazzina/opencode-constellation/releases/latest/download/constellation.zip) · [Install](#install) · [Tree view](#tree-view) · [Contribute](CONTRIBUTING.md)
+[Download source ZIP](https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip) · [Install](#install) · [Tree view](#tree-view) · [AI context](#ai-context) · [Shared decisions](#shared-decisions) · [Contribute](CONTRIBUTING.md)
 
 </div>
 
-Ever remember which project a conversation belonged to but forget what you called it? Start with the project, zoom into a cluster, and click any conversation to reopen it in OpenCode.
+Find a conversation by project, follow a branch back to its parent, or connect related work across projects. Click any conversation to reopen it in OpenCode.
+
+In **0.6.0**, you can also give related chats a shared answer to questions like “Which distance unit did we agree on?” Preview who can read a note, approve a decision and see when another branch disagrees. **AI context starts off.** Constellation never copies transcripts between chats or starts a reply when you connect them.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/clusters.png">
@@ -21,15 +23,17 @@ Ever remember which project a conversation belonged to but forget what you calle
 
 You need [OpenCode Desktop](https://opencode.ai/download) with GUI plugin support. Verified on **2.6.6 for Linux**. The terminal and web interfaces cannot display this map.
 
-1. Quit OpenCode Desktop and [download **constellation.zip**](https://github.com/sazzina/opencode-constellation/releases/latest/download/constellation.zip).
-2. Extract the ZIP. Copy the **constellation** folder into `~/.config/opencode/plugins/`. Create the folders if needed. If you use `OPENCODE_CONFIG_DIR`, put it in that directory’s `plugins` folder instead.
+1. Quit OpenCode Desktop and [download the source ZIP from `main`](https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip). If you already have Constellation, [back up your installation first](#updates-and-troubleshooting).
+2. Extract the ZIP. Copy just the **`constellation`** folder inside `opencode-constellation-main` into `~/.config/opencode/plugins/`. Create the folders if needed. If you use `OPENCODE_CONFIG_DIR`, use its `plugins` folder instead.
 3. Reopen OpenCode Desktop, review the [two permissions](#permissions-and-privacy), then choose **Enable**.
 4. Click the **Constellation** title bar button or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd>.
 
-The final path should end in `plugins/constellation/plugin.toml`. The desktop loads the map and the local OpenCode V2 server loads `server.js` from the same folder. No build, package manager, or config edit is required. AI context starts off.
+Check `plugins/constellation/plugin.toml` for `version = "0.6.0"`. Desktop loads the map and the local OpenCode V2 server loads `server.js` from the same folder. No build, package manager or config edit is required.
+
+> **Using a packaged release?** The [v0.2.0 ZIP](https://github.com/sazzina/opencode-constellation/releases/tag/v0.2.0) includes the map, minimap and basic note sharing. In that version, **Linked** shares notes both ways between connected chats when both projects opt in. Use the source above for previews, directional permissions and decision review, or follow the [v0.2.0 guide](https://github.com/sazzina/opencode-constellation/blob/v0.2.0/README.md).
 
 <details>
-<summary><b>Install from a terminal instead</b></summary>
+<summary><b>Install from main using a terminal</b></summary>
 
 Quit OpenCode Desktop first. These commands install a fresh copy and leave existing plugin files alone.
 
@@ -44,10 +48,11 @@ Quit OpenCode Desktop first. These commands install a fresh copy and leave exist
     echo "Constellation is already installed. See the update instructions."
     exit 1
   fi
-  archive="$(mktemp)"
-  trap 'rm -f "$archive"' EXIT
-  curl -fsSL https://github.com/sazzina/opencode-constellation/releases/latest/download/constellation.zip -o "$archive"
-  unzip -nq "$archive" -d "$plugins"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip -o "$tmp/main.zip"
+  unzip -q "$tmp/main.zip" 'opencode-constellation-main/constellation/*' -d "$tmp"
+  mv "$tmp/opencode-constellation-main/constellation" "$plugins/"
 )
 ```
 
@@ -57,16 +62,19 @@ Quit OpenCode Desktop first. These commands install a fresh copy and leave exist
 $config = if ($env:OPENCODE_CONFIG_DIR) { $env:OPENCODE_CONFIG_DIR } else { Join-Path $HOME '.config/opencode' }
 $plugins = Join-Path $config 'plugins'
 if (Test-Path (Join-Path $plugins 'constellation')) { throw 'Constellation is already installed. See the update instructions.' }
-$archive = Join-Path ([IO.Path]::GetTempPath()) ("constellation-" + [guid]::NewGuid() + ".zip")
+$tmp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("constellation-" + [guid]::NewGuid()))
 try {
-    Invoke-WebRequest -Uri 'https://github.com/sazzina/opencode-constellation/releases/latest/download/constellation.zip' -OutFile $archive
-    Expand-Archive -LiteralPath $archive -DestinationPath $plugins
+    $archive = Join-Path $tmp.FullName 'main.zip'
+    Invoke-WebRequest -Uri 'https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip' -OutFile $archive -ErrorAction Stop
+    Expand-Archive -LiteralPath $archive -DestinationPath $tmp.FullName -ErrorAction Stop
+    New-Item -ItemType Directory -Force -Path $plugins | Out-Null
+    Move-Item -LiteralPath (Join-Path $tmp.FullName 'opencode-constellation-main/constellation') -Destination $plugins
 } finally {
-    Remove-Item -LiteralPath $archive -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $tmp.FullName -Recurse -Force
 }
 ```
 
-Restart the desktop, approve the plugin and open **Constellation**. The [release page](https://github.com/sazzina/opencode-constellation/releases/latest) includes a SHA-256 checksum.
+Reopen Desktop, approve the plugin and open **Constellation**. Checksums on the [releases page](https://github.com/sazzina/opencode-constellation/releases) apply only to the packaged ZIPs.
 
 </details>
 
@@ -107,32 +115,50 @@ A **child** starts with fresh context. OpenCode can report its result back to th
 
 ## AI context
 
-Right-click a project or conversation and choose **AI context**. Pick a sharing level for the whole project, then choose **Save all**. Under **Settings → Default for new projects**, choose Off or Project once. Changing this setting preserves the modes of projects already on the map. Unlisted projects inherit the default, and new chats inherit their project’s mode.
+Right-click a local project or conversation and choose **AI context**. Changes across **Settings**, **Preview**, **Links** and **Decisions** stay in a draft until you choose **Save all**. **Cancel** discards the draft.
 
-- **Off** (default): keep notes local and omit the map from model requests.
-- **Project**: share the project and current chat, their notes, and nearby chat titles, run status and notes. The AI sees ancestors, direct children and siblings with a common conversation parent. Independent roots stay separate.
-- **Linked**: also share directly connected chats in the directions you enable when both projects choose Linked. A connection gives no access to the other project’s remaining tree or project note.
+### Settings and preview
 
-Use a **project note** for the overall goal. Use a **chat note** for a decision or finding, such as “All joint angles use radians.” Each holds up to 600 characters. Clear a note and save to remove it. **Hide this chat from AI context** excludes it in both directions and stops the ancestor path there.
+| Project mode | What the model can use |
+| --- | --- |
+| **Off** (default) | Nothing from the map. Saved notes and decisions stay local. |
+| **Project** | The project and current chat, their notes, nearby chat titles, run status and notes, plus approved decisions for this chat. |
+| **Linked** | Project context plus the information you allow on each direct cross-project connection. Both projects must choose **Linked**. |
 
-**Preview** shows what the chat receives automatically, what is available on request, and which chats can read the full note. On the map, gold marks the selected chat, green marks nearby chats, blue marks linked sources, purple marks decision sources and gray marks excluded chats. Refresh sessions if the index is incomplete.
+Nearby chats are ancestors, direct children and siblings with a common conversation parent. Independent root chats can still share a project note and decisions addressed to the whole project. **Hide this chat from AI context** excludes the chat in both directions and stops the ancestor path there.
 
-**Links** lets you choose a direction for each connection. New connections start as map references. Enable **Receive** only for a dependency, **Send** only to provide information, or both for collaboration. **Title** includes the project name and run status. **+ Note** also permits the full chat note. **None** clears decision access in that direction. Existing 0.2 links between Linked projects keep their previous two-way access. Switching to Project pauses cross-project sharing; returning to Linked restores saved permissions. Removing and recreating a link starts fresh.
+In **Settings**, add a project goal or a chat finding (up to 600 characters per note). Clear a note and save to remove it. **Default for new projects** accepts **Off** or **Project**. Existing projects on the map keep their modes. Unlisted projects use the default, and new chats inherit their project’s mode.
+
+Before saving, open **Preview** on a chat. **Receives** separates automatic entries from details the model can look up. **Note readers** lists everyone who can access the full note. Use **Refresh sessions** if the list is incomplete. Map rings mark the selected chat in gold, nearby chats in green, linked sources in blue, decision sources in purple and excluded chats in gray.
+
+### Cross-project links
+
+Drag the blue circle on a chat’s tag to a chat in another project. **New connections are map references only.** Open **AI context → Links** on either chat to set **Receive** and **Send** independently. The project view lists links; edit them from a chat.
+
+| Permission | What crosses the link in that direction |
+| --- | --- |
+| **None** | Nothing. Choosing this also clears any decisions selected for this direction. |
+| **Title** | Chat title, project name and run status. You can select individual decisions separately. |
+| **+ Note** | Everything in **Title**, plus access to the full chat note. |
+
+For example, if a viewer depends on a simulation, open **Links** in the viewer chat. Set **Receive** to **+ Note** and **Send** to **None**. The viewer can read the simulation chat’s note. The simulation gets nothing back. Access stops at the connected chat and never includes the other project’s note or branches.
+
+**Upgrading from 0.2.0:** Existing connections between two Linked projects keep two-way note access. Choose **Map reference only** to clear both directions. Switching to **Project** pauses cross-project sharing; returning to **Linked** restores saved permissions. Removing and recreating a connection starts fresh.
 
 ### Shared decisions
 
-During an enabled conversation the AI can use `constellation_propose` to suggest a decision for review. This can add a tool step. Its arguments can appear in the source chat. Proposals stay in a local inbox until you act. The plugin never scans old chats for decisions, sends prompts to related chats or automatically approves a suggestion. Turn suggestions off per project under **Settings**. The inbox holds up to 128 pending suggestions.
+The AI can suggest a decision during an enabled chat using `constellation_propose`. Suggestions stay in a private local inbox until you review them. The tool can add a step to the current run, and its arguments may appear in the source chat. It never scans old transcripts or approves anything. To stop suggestions for a project, choose **Settings → AI suggestions → Off**.
 
-1. Open **Decisions** from a project or chat. Review a suggestion or choose **Add decision** in the source chat.
-2. Enter a consistent topic (for example, “Distance unit”), a value (“metres”) and an optional reason. Choose nearby chats or the whole project and a review interval of 30, 90 or 180 days.
-3. Choose **Approve in draft → Save all**. Changes across tabs remain drafts until saved. The source title and reason are shareable.
-4. To share a specific decision outside the project, open **Links** on its source chat, set **Send** to at least Title and select that decision. Replacements need a new selection.
+1. Open **Decisions** on the project or source chat. Choose **Review** to edit a suggestion or **Dismiss** to reject it. To write your own, choose **Add decision** on a chat.
+2. Enter a topic such as `Distance unit`, a value such as `metres` and an optional reason. Choose **Nearby chats** or **Whole project** and a review interval of 30, 90 or 180 days.
+3. Choose **Approve in draft**, check **Preview**, then **Save all**. Recipients can see the source title and look up the reason.
+4. To share just this decision and its reason with a linked viewer, open **Links** on the simulation chat. Set **Send** to **Title**, select **Share decision and reason** for that decision and choose **Save all**. The chat note stays private. Check **Preview → Receives** on the viewer.
 
-Pin important decisions or confirm, replace or retire them. Different values under the same topic trigger a possible conflict. Topic comparison ignores case and repeated spaces. Free-form notes and messages are outside this check. The project inspector compares all branches; the AI sees only decisions available to its chat. Overdue or conflicting values are withheld from automatic context and flagged in detail lookups.
+### Conflicts and review dates
 
-The server uses the requesting chat even with the map closed. It includes up to three entries per group and short note excerpts. The AI can call `constellation_context` for full allowed notes, decisions and more entries, eight at a time. The lookup stores a receipt and supplies the details to the next model request only.
+If two active decisions say `Distance unit: metres` and `Distance unit: feet`, **Decisions** flags both. Topic matching ignores case and extra spaces. The check covers structured decisions only. The project inspector compares all branches; a model request compares only decisions available to that chat.
 
-AI context works with the local OpenCode V2 server and the stable Desktop profile on the same machine. A GUI-only preview does not load the server hook. Sample settings are isolated. The selected model provider receives shared data, including in other clients of that server. Turning sharing off stops future injection; it cannot retract prior requests or remove information already quoted in replies.
+Conflicting or overdue values are withheld from automatic context. A permitted lookup can still return them with a warning. **Confirm** renews the review interval. **Replace** or **Retire** an outdated decision at its source; the old value stays in **History**. Replacements need a new cross-project selection. **Pin** puts important decisions first.
 
 ## Permissions and privacy
 
@@ -143,12 +169,17 @@ AI context works with the local OpenCode V2 server and the stable Desktop profil
 
 Opening the map reads project and session metadata from your active OpenCode server, which may be remote. Opening a conversation lets OpenCode load the transcript. Constellation has no analytics or separate backend.
 
-Layout files stay in the desktop’s plugin data directory. They can include server and session identifiers, working directory paths, pins and local links. The server plugin reads the local `native-v3.json` layout and `context-v1.json` sharing choices, notes and decisions. It writes pending suggestions in `proposals/`. Child drafts stay in window memory. Avoid posting screenshots of private projects in public issues.
+**AI context requires the local OpenCode V2 server and stable Desktop profile on the same machine.** The server uses the chat making the request, even with the map closed or another client connected. A GUI-only preview does not install the server hook. Offline samples have separate settings.
+
+The selected model provider receives the permitted context. Each request includes up to three entries per group and note excerpts of up to 125 characters. The read-only `constellation_context` tool can retrieve full allowed notes, reasons and additional entries, eight at a time. The chat stores a lookup receipt; the server supplies the details to the next model request only. Turning sharing off stops future sharing. It cannot retract data already sent or quoted in a reply.
+
+Desktop keeps the map (`native-v3.json`), sharing choices, notes and decision history (`context-v1.json`) and up to 128 pending suggestions (`proposals/`) in `plugin-data/constellation/` under its data directory. These files can contain server and session identifiers, paths and private project details. Child drafts stay in window memory. Use [fictional conversations](examples/conversations.json) for public screenshots.
 
 ## Updates and troubleshooting
 
-- **Update** by quitting OpenCode and replacing the installed `constellation` folder with the latest one. Review any new approval prompt.
-- **Disable** AI context by saving **Off** in each enabled project. The desktop extension switch controls the GUI. To uninstall both parts, quit OpenCode and remove only the installed `constellation` folder. Conversations remain on the server.
+- **Update:** Quit Desktop. Back up the installed `plugins/constellation/` folder and the separate `plugin-data/constellation/` directory outside the plugins folder. Replace only the installed plugin, reopen Desktop and review any approval prompt. Check **Links** for existing sharing permissions.
+- **Disable AI context:** Set **Default for new projects** to **Off** and save **Off** for each enabled project. The Desktop extension switch controls only the GUI. To uninstall both parts, quit Desktop and remove the installed `plugins/constellation/` folder. Conversations remain on the server.
+- **Missing Preview, Links or Decisions?** Check the installed version in `plugin.toml`, select the local server and open **AI context** on a conversation in **OpenCode sessions**.
 - **Missing button?** Check that `plugin.toml` sits directly inside the plugin folder, restart the desktop and look for **Toggle Constellation** in the command palette.
 - **Missing sessions?** Check the selected server and use **Refresh sessions**. A failed refresh may show only the sessions already known to the desktop. Saving a partial map or switching servers can drop local pins and links for absent sessions.
 - **Prefer less movement?** Stars orbit in every visible cluster. Pause them all with the map controls. The plugin also respects reduced motion.
