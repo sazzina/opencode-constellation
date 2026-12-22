@@ -4,7 +4,7 @@
 
 **A visual knowledge graph for OpenCode Desktop conversations**
 
-[Download source ZIP](https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip) · [Install](#install) · [Tree view](#tree-view) · [AI context](#ai-context) · [Shared decisions](#shared-decisions) · [Contribute](CONTRIBUTING.md)
+[Download 0.6.0](https://github.com/sazzina/opencode-constellation/releases/download/v0.6.0/constellation.zip) · [Install](#install) · [Tree view](#tree-view) · [AI context](#ai-context) · [Shared decisions](#shared-decisions) · [Contribute](CONTRIBUTING.md)
 
 </div>
 
@@ -23,19 +23,19 @@ In **0.6.0**, you can also give related chats a shared answer to questions like 
 
 You need [OpenCode Desktop](https://opencode.ai/download) with GUI plugin support. Verified on **2.6.6 for Linux**. The terminal and web interfaces cannot display this map.
 
-1. Quit OpenCode Desktop and [download the source ZIP from `main`](https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip). If you already have Constellation, [back up your installation first](#updates-and-troubleshooting).
-2. Extract the ZIP. Copy just the **`constellation`** folder inside `opencode-constellation-main` into `~/.config/opencode/plugins/`. Create the folders if needed. If you use `OPENCODE_CONFIG_DIR`, use its `plugins` folder instead.
+1. Quit OpenCode Desktop and download [**constellation.zip**](https://github.com/sazzina/opencode-constellation/releases/download/v0.6.0/constellation.zip). If you already have Constellation, [back up your installation and data first](#updates-and-troubleshooting).
+2. Extract the **`constellation`** folder into `~/.config/opencode/plugins/`. Create the folders if needed. If you use `OPENCODE_CONFIG_DIR`, use its `plugins` folder instead.
 3. Reopen OpenCode Desktop, review the [two permissions](#permissions-and-privacy), then choose **Enable**.
 4. Click the **Constellation** title bar button or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd>.
 
 Check `plugins/constellation/plugin.toml` for `version = "0.6.0"`. Desktop loads the map and the local OpenCode V2 server loads `server.js` from the same folder. No build, package manager or config edit is required.
 
-> **Using a packaged release?** The [v0.2.0 ZIP](https://github.com/sazzina/opencode-constellation/releases/tag/v0.2.0) includes the map, minimap and basic note sharing. In that version, **Linked** shares notes both ways between connected chats when both projects opt in. Use the source above for previews, directional permissions and decision review, or follow the [v0.2.0 guide](https://github.com/sazzina/opencode-constellation/blob/v0.2.0/README.md).
+The [0.6.0 release](https://github.com/sazzina/opencode-constellation/releases/tag/v0.6.0) includes [SHA256SUMS](https://github.com/sazzina/opencode-constellation/releases/download/v0.6.0/SHA256SUMS) for `constellation.zip`. To try the [development source ZIP](https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip), copy only `opencode-constellation-main/constellation/` into your plugins folder.
 
 <details>
-<summary><b>Install from main using a terminal</b></summary>
+<summary><b>Install 0.6.0 from a terminal</b></summary>
 
-Quit OpenCode Desktop first. These commands install a fresh copy and leave existing plugin files alone.
+Quit OpenCode Desktop first. These commands verify the ZIP checksum and install a fresh copy. They stop if Constellation is already installed.
 
 **Linux or macOS** with curl and unzip
 
@@ -50,9 +50,16 @@ Quit OpenCode Desktop first. These commands install a fresh copy and leave exist
   fi
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
-  curl -fsSL https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip -o "$tmp/main.zip"
-  unzip -q "$tmp/main.zip" 'opencode-constellation-main/constellation/*' -d "$tmp"
-  mv "$tmp/opencode-constellation-main/constellation" "$plugins/"
+  release=https://github.com/sazzina/opencode-constellation/releases/download/v0.6.0
+  curl -fsSL "$release/constellation.zip" -o "$tmp/constellation.zip"
+  curl -fsSL "$release/SHA256SUMS" -o "$tmp/SHA256SUMS"
+  if command -v sha256sum >/dev/null; then
+    (cd "$tmp" && sha256sum -c SHA256SUMS)
+  else
+    (cd "$tmp" && shasum -a 256 -c SHA256SUMS)
+  fi
+  unzip -q "$tmp/constellation.zip" -d "$tmp"
+  mv "$tmp/constellation" "$plugins/"
 )
 ```
 
@@ -64,17 +71,22 @@ $plugins = Join-Path $config 'plugins'
 if (Test-Path (Join-Path $plugins 'constellation')) { throw 'Constellation is already installed. See the update instructions.' }
 $tmp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("constellation-" + [guid]::NewGuid()))
 try {
-    $archive = Join-Path $tmp.FullName 'main.zip'
-    Invoke-WebRequest -Uri 'https://github.com/sazzina/opencode-constellation/archive/refs/heads/main.zip' -OutFile $archive -ErrorAction Stop
+    $release = 'https://github.com/sazzina/opencode-constellation/releases/download/v0.6.0'
+    $archive = Join-Path $tmp.FullName 'constellation.zip'
+    $sums = Join-Path $tmp.FullName 'SHA256SUMS'
+    Invoke-WebRequest -Uri "$release/constellation.zip" -OutFile $archive -ErrorAction Stop
+    Invoke-WebRequest -Uri "$release/SHA256SUMS" -OutFile $sums -ErrorAction Stop
+    $expected = ((Get-Content -LiteralPath $sums -Raw) -split '\s+')[0]
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch.' }
     Expand-Archive -LiteralPath $archive -DestinationPath $tmp.FullName -ErrorAction Stop
     New-Item -ItemType Directory -Force -Path $plugins | Out-Null
-    Move-Item -LiteralPath (Join-Path $tmp.FullName 'opencode-constellation-main/constellation') -Destination $plugins
+    Move-Item -LiteralPath (Join-Path $tmp.FullName 'constellation') -Destination $plugins -ErrorAction Stop
 } finally {
     Remove-Item -LiteralPath $tmp.FullName -Recurse -Force
 }
 ```
 
-Reopen Desktop, approve the plugin and open **Constellation**. Checksums on the [releases page](https://github.com/sazzina/opencode-constellation/releases) apply only to the packaged ZIPs.
+Reopen Desktop, approve the plugin and open **Constellation**.
 
 </details>
 

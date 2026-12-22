@@ -5,8 +5,9 @@ Constellation in this distribution uses MITNC-1.0 (LicenseRef-MITNC-1.0).
 Read LICENSE for the complete terms, including the Anthropic exclusion.
 The original template is at https://github.com/the-shop/mitnc
 
-This project began in https://github.com/sazzina/opencode/tree/codex/constellation
-and uses OpenCode's desktop plugin interface. The original OpenCode code
+This project began in the Constellation plugin for OpenCode Desktop:
+https://github.com/sazzina/opencode/tree/f617ff20f91de71084c3c0740f008bc5dc0ff1cd/packages/desktop/plugins/constellation
+It uses OpenCode's desktop plugin interface. The original OpenCode code
 and any portions covered by its MIT license retain those terms. See
 OpenCode-MIT.txt for the upstream copyright and permission notices.
 
