@@ -31,6 +31,30 @@ function caption(name) {
     return retro.text(name, { size: 13, color: soft });
 }
 
+// Part of the tag, so the marker moves with it and doesn't steal pointer input.
+const current = {
+    width: 116,
+    height: 18,
+    render(w, name) {
+        return ui.row(
+            {
+                key: "current-session",
+                label: "You are here: " + name,
+                pin: { left: 0, top: 0 },
+                w,
+                h: current.height,
+                center: true,
+                gap: 4,
+            },
+            [
+                chamfer.plate(w, current.height, palette.gold, null, 3),
+                art.symbol("target", 14, palette.night),
+                text("You are here", 13, palette.night),
+            ]
+        );
+    },
+};
+
 function space() {
     return ui.spacer({ grow: 1 });
 }
@@ -90,4 +114,4 @@ function row(title, annotation, left, click, key) {
     );
 }
 
-module.exports = { text, paragraph, caption, space, divider, separator, control, icon, row };
+module.exports = { text, paragraph, caption, current, space, divider, separator, control, icon, row };

@@ -120,6 +120,44 @@ function branches(state, tree, width, height, level, detail) {
     return unfold(low, high, level - Math.floor(level));
 }
 
+// Keep a visible chat in place. A nested star is only drawn while its host
+// cloud is visible, so reveal an offscreen one in its parent's own cluster.
+function locate(state, tree, id, width, height) {
+    const node = tree.by[id];
+    state.selected = id;
+    const clusters = state.view === "clusters";
+    const rest = { kind: "rest" };
+    const path = node.path.slice(0, -1);
+    const start = path.indexOf(state.scope);
+    const inView = (point, right) => {
+        const margin = Math.min(clusters ? 80 : 150, right / 4);
+        return point.x >= margin && point.x <= right - margin && point.y >= 100 && point.y <= height - 160;
+    };
+    if (clusters && start >= 0 && node.parent !== state.scope) {
+        const scene = nav.clusters(state, tree, width, height, rest, model.depth(state, tree));
+        const star = scene.visible[node.path[start + 1]].satellites.find((s) => s.node.id === id);
+        if (star && inView(star, width)) return;
+    }
+    if (clusters ? node.parent !== state.scope : start < 0) {
+        if (clusters) state.cameras[state.scope] = { ...state.camera };
+        state.scope = clusters ? node.parent : node.projectKey;
+        state.camera = nav.home();
+    }
+    const depth = model.depth(state, tree);
+    if (!clusters) {
+        path.slice(path.indexOf(state.scope)).forEach((key, index) => {
+            if (!(state.branches[key] ?? index < depth)) state.branches[key] = true;
+        });
+    }
+    const scene = clusters
+        ? nav.clusters(state, tree, width, height, rest, depth)
+        : circuit.layout(state, tree, width, height, depth);
+    const point = scene.visible[id];
+    if (inView(point, scene.contentWidth ?? width)) return;
+    state.camera.x += (point.x - scene.mid.x) / scene.scale;
+    state.camera.y += (point.y - scene.mid.y) / scene.scale;
+}
+
 function layout(state, tree, width, height, flight, motion, detail) {
     const isTree = state.view === "tree";
     const level = detail.kind === "easing" || detail.kind === "scrubbing" ? detail.value : model.depth(state, tree);
@@ -252,4 +290,4 @@ function render(view, frame, state, selected, hover, send) {
     return ui.box({ key: "map", w, h, clip: true, fill: palette.space }, layers);
 }
 
-module.exports = { layout, render, hit, bridgeAt };
+module.exports = { layout, locate, render, hit, bridgeAt };

@@ -264,7 +264,7 @@ function register(ctx, native, snapshot, toggle, openSession, warn) {
                     label: "Constellation",
                     help: "Constellation",
                     keybind: "constellation.toggle",
-                    onPress: toggle,
+                    onPress: () => toggle(),
                 }),
             ]);
         },
@@ -358,10 +358,10 @@ function register(ctx, native, snapshot, toggle, openSession, warn) {
                     {
                         key: "minimap-card",
                         label: "Open Constellation · " + (session.title || session.id),
-                        help: "Click a dot to switch sessions · Scroll to zoom · Drag to move",
+                        help: "Find this chat on the map · Click another dot to switch · Scroll to zoom · Drag to move",
                         role: "button",
                         focusable: true,
-                        onPress: toggle,
+                        onPress: () => toggle({ id, width: props.width, height: props.height }),
                         onDrag: move,
                         w: position.width,
                         h: position.height,

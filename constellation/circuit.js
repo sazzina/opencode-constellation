@@ -3,6 +3,7 @@ const palette = require("./palette");
 const art = require("./art");
 const retro = require("./retro");
 const chamfer = require("./chamfer");
+const { current } = require("./controls");
 const { traceTo } = require("./flow");
 
 // Pack each project into the first free strip wide enough for its visible
@@ -306,7 +307,7 @@ function render(frame, state, selected, hover) {
         focus.set(p, first);
         first += p.slot;
     }
-    const active = (p) => p.node.id === hover || p.node.id === state.selected;
+    const active = (p) => p.node.id === frame.current || p.node.id === hover || p.node.id === state.selected;
     const lit = (p) => focus.has(p);
     const tint = (p) => (lit(p) ? palette.gold : p.node.color);
     const visible = (p) =>
@@ -340,12 +341,18 @@ function render(frame, state, selected, hover) {
         }
         if (opacity > 0.95 && !p.ports) occupied.push({ x: x - r, y: y - r, w: r * 2, h: r * 2 });
     }
-    const priority = (p) => (p.dragLabel ? Infinity : p.node.id === state.selected ? -1 : p.depth);
+    const priority = (p) => {
+        if (p.dragLabel) return Infinity;
+        if (p.node.id === frame.current) return -2;
+        return p.node.id === state.selected ? -1 : p.depth;
+    };
+    const marked = frame.visible[frame.current];
     for (const p of frame.points.slice().sort((a, b) => priority(a) - priority(b))) {
         // The terminal lights up just before the title fades in.
         const opacity = (p.opacity ?? 1) ** 2;
         if ((!p.dragLabel && !visible(p)) || opacity < 0.025) continue;
         const n = p.node;
+        const here = n.id === frame.current;
         const pinned = state.pins[n.id];
         const hot = active(p);
         const root = !p.parent;
@@ -380,11 +387,12 @@ function render(frame, state, selected, hover) {
                     ? "Open session"
                     : n.sessions + (n.sessions === 1 ? " session" : " sessions");
         const title = retro.width(n.name, size, { tag: true });
-        const w =
-            p.dragLabel?.w ?? Math.min(room, limit, Math.max(58, retro.width(count, 14) + 16, title + 16 + overhead));
+        const width = Math.min(room, limit, Math.max(58, retro.width(count, 14) + 16, title + 16 + overhead));
+        const w = p.dragLabel?.w ?? (here ? Math.max(current.width, width) : width);
         if (w < 48) continue;
         const wrap = frame.forest && title > w - overhead - 14;
-        const h = frame.forest ? (p.major ? 40 : 26) + (wrap ? size + 3 : 0) : root ? 32 : p.major ? 42 : small;
+        const height = frame.forest ? (p.major ? 40 : 26) + (wrap ? size + 3 : 0) : root ? 32 : p.major ? 42 : small;
+        const h = height + (here ? current.height : 0);
         const anchor = left ? p.x - w / 2 + (right - p.x - w / 2) * opening : centered ? p.x - w / 2 : start;
         const x = p.dragLabel?.x ?? Math.max(6, Math.min(edge - w, anchor));
         const above = p.y - p.r - h - 12;
@@ -399,7 +407,8 @@ function render(frame, state, selected, hover) {
         const box = { x, y, w, h: p.ports && !frame.horizontal ? h + 19 : h };
         const blocks = (o) => x < o.x + o.w + 1 && o.x < x + w + 1 && y < o.y + o.h + 1 && o.y < y + h + 1;
         const placed = p.dragLabel || (n.native && state.offsets[n.id]);
-        if (!placed && n.id !== state.selected && occupied.some(blocks)) continue;
+        if (!p.dragLabel && marked?.label && blocks(marked.label)) continue;
+        if (!placed && !here && n.id !== state.selected && occupied.some(blocks)) continue;
         p.label = box;
         occupied.push(box);
         const color =
@@ -429,6 +438,7 @@ function render(frame, state, selected, hover) {
                     pin: { left: x, top: y },
                     w,
                     h,
+                    pt: here ? current.height : 0,
                     gap: 1,
                     align: root || centered || frame.forest ? "center" : "start",
                     px: 7,
@@ -442,6 +452,7 @@ function render(frame, state, selected, hover) {
                         (hot ? palette.gold : n.color) + (hot ? "8A" : "35"),
                         p.major ? 4 : 3
                     ),
+                    here && current.render(w, n.name),
                     name,
                     count &&
                         frame.write("count-" + n.id, count, {

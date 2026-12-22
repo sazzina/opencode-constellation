@@ -24,6 +24,7 @@ module.exports = plugin.defineWindow((ctx) => {
         () => cache.native?.nodes || []
     );
     let inspector = false;
+    let arrival = { kind: "browse" };
     let flight = { kind: "rest" };
     let detail = { kind: "rest" };
     const Servers = ctx.GetService("Servers");
@@ -141,6 +142,22 @@ module.exports = plugin.defineWindow((ctx) => {
         return state.selected !== state.scope;
     }
 
+    function headerHeight(width) {
+        return width < 880 ? 56 : 64;
+    }
+
+    // A minimap click can precede both the saved layout and the full server
+    // index. Reapply the landing position only until the user starts navigating.
+    function restoreView() {
+        rebuild();
+        if (arrival.kind === "locate" && tree.by[arrival.id]) {
+            inspector = false;
+            map.locate(state, tree, arrival.id, arrival.width, arrival.height - headerHeight(arrival.width) - 1);
+            return;
+        }
+        inspector = wantsInspector();
+    }
+
     // The desktop's first index can contain only root sessions. Fetch the
     // complete hierarchy once on open/refresh, never from the animation loop.
     function loadIndex(entry) {
@@ -158,8 +175,7 @@ module.exports = plugin.defineWindow((ctx) => {
             entry.nodes = nodes ?? native.project();
             state = entry.state = model.restore(entry.pending ?? state, entry);
             delete entry.pending;
-            rebuild();
-            inspector = wantsInspector();
+            restoreView();
             hover = null;
             // The index can finish between mouse-down and mouse-up. Only
             // carry a press across the refresh if its target still exists.
@@ -306,8 +322,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     if (key === "native") minimap.refresh();
                     if (source !== entry) return;
                     state = entry.state;
-                    rebuild();
-                    inspector = wantsInspector();
+                    restoreView();
                     refresh();
                 },
                 warn
@@ -362,8 +377,7 @@ module.exports = plugin.defineWindow((ctx) => {
             }
         }
         state = source.state;
-        rebuild();
-        inspector = wantsInspector();
+        restoreView();
         warning = "";
         mode = { kind: "browse" };
         gesture = { kind: "idle" };
@@ -375,10 +389,14 @@ module.exports = plugin.defineWindow((ctx) => {
         return startup === "topics" ? "sample" : "native";
     }
 
-    function toggle() {
+    function toggle(target) {
         open = !open;
         replies.refresh();
-        if (open && (!source || source.key === "native")) activate(source ? source.key : defaultSource());
+        if (open) {
+            arrival = target ? { kind: "locate", ...target } : { kind: "browse" };
+            if (target || source?.key === "native") activate("native");
+            else if (!source) activate(defaultSource());
+        }
         if (!open) {
             traffic.watch(null);
             settle();
@@ -710,6 +728,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function send(kind, value) {
         if (!open) return;
+        if (arrival.kind === "locate" && kind !== "move") arrival = { kind: "marked", id: arrival.id };
         if (kind === "cancel-drag" || (kind === "escape" && gesture.kind !== "idle")) {
             if (gesture.kind === "move-branch") Object.assign(state, gesture.previous);
             if (gesture.kind === "pan") state.camera = gesture.camera;
@@ -1027,7 +1046,13 @@ module.exports = plugin.defineWindow((ctx) => {
     edit.KeyPressed.Connect((key) => {
         if (key === "Escape") send("cancel");
     });
-    ctx.AddCommand({ id: "toggle", title: "Toggle Constellation", bind: "ctrl+alt+m", group: "View", run: toggle });
+    ctx.AddCommand({
+        id: "toggle",
+        title: "Toggle Constellation",
+        bind: "ctrl+alt+m",
+        group: "View",
+        run: () => toggle(),
+    });
     ctx.AddSlot({
         id: "workspace",
         at: "window.overlay",
@@ -1036,7 +1061,7 @@ module.exports = plugin.defineWindow((ctx) => {
             if (!source) activate(defaultSource());
             const width = props.width,
                 height = props.height;
-            const header = width < 880 ? 56 : 64;
+            const header = headerHeight(width);
 
             const side = model.clamp(Math.round(width * 0.24), 285, 350);
             const panelAmount = inspector ? 1 : 0;
@@ -1076,6 +1101,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     );
                     frame.loading = source.index?.kind === "loading";
                     frame.native = tree.native;
+                    frame.current = arrival.id;
                     const local = !native.live() || Servers.Current() === "local";
                     const config = mode.kind === "context" ? mode.config : source.sharing;
                     if (inspector && tree.native && local && config && state.selected !== "root") {

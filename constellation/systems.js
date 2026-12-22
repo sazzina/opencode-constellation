@@ -3,6 +3,7 @@ const ui = require("@opencode/ui");
 const art = require("./art");
 const retro = require("./retro");
 const chamfer = require("./chamfer");
+const { current } = require("./controls");
 
 function halo(x, y, r, color, alpha) {
     return ui.box({
@@ -95,6 +96,7 @@ function plate(box, color, hot, minor) {
 
 function caption(p, frame, state, hot, occupied) {
     const { node, x, y, r } = p;
+    const here = node.id === frame.current;
     const pinned = state.pins[node.id];
     const session = node.type === "Session";
     const branch = node.children.length > 0;
@@ -108,26 +110,30 @@ function caption(p, frame, state, hot, occupied) {
     const summary = session
         ? count + (count === 1 ? " descendant" : " descendants")
         : count + (count === 1 ? " session" : " sessions");
-    const w = Math.min(limit, Math.max(102, textWidth + pad + 3, branch ? retro.width(summary, 14) + 16 : 0));
+    const w = Math.min(
+        limit,
+        Math.max(here ? current.width : 102, textWidth + pad + 3, branch ? retro.width(summary, 14) + 16 : 0)
+    );
     const wrap = textWidth > w - pad;
-    const h = (compact ? 31 : 36) + (wrap ? size + 3 : 0) + (branch ? 16 : 0);
+    const h = (compact ? 31 : 36) + (wrap ? size + 3 : 0) + (branch ? 16 : 0) + (here ? current.height : 0);
     const box = p.dragLabel ?? {
         x: Math.round(Math.max(5, Math.min(frame.width - w - 5, x - w / 2))),
         y: Math.round(y + Math.min(r * (branch ? 0.9 : 0.67), frame.height * 0.18) + 8),
         w,
         h,
     };
-    if (!p.dragLabel && occupied.some((o) => overlaps(o, box))) {
+    if (!p.dragLabel && ((here && box.y + h > frame.height - 70) || occupied.some((o) => overlaps(o, box)))) {
         // A manually placed chat can land on another tag. Try just below
         // that tag before switching to the opposite side of the star.
-        if (state.clusterOffsets[node.id]) {
+        if (!here && state.clusterOffsets[node.id]) {
             const hits = occupied.filter((o) => overlaps(o, box));
             box.y = Math.max(...hits.map((o) => o.y + o.h + 5));
         }
-        if (box.y + h > frame.height || occupied.some((o) => overlaps(o, box))) {
-            box.y = Math.round(y - Math.min(r, frame.height * 0.18) - h - 9);
+        if (here || box.y + h > frame.height || occupied.some((o) => overlaps(o, box))) {
+            const above = Math.round(y - Math.min(r, frame.height * 0.18) - h - 9);
+            if (!here || above >= 46) box.y = above;
         }
-        if (box.y < 46 || occupied.some((o) => overlaps(o, box))) return;
+        if (!here && (box.y < 46 || occupied.some((o) => overlaps(o, box)))) return;
     }
     occupied.push(box);
     p.label = box;
@@ -138,6 +144,7 @@ function caption(p, frame, state, hot, occupied) {
             pin: { left: box.x, top: box.y },
             w,
             h,
+            pt: here ? current.height : 0,
             align: "center",
             justify: "center",
             gap: 2,
@@ -145,6 +152,7 @@ function caption(p, frame, state, hot, occupied) {
         },
         [
             plate(box, node.color, hot, false),
+            here && current.render(w, node.name),
             ui.row(
                 { align: "center", gap: 7 },
                 [
@@ -176,12 +184,13 @@ function satelliteLabel(frame, s, p, occupied, pad) {
     // Keep the label on its original side when a star crosses its parent.
     const side = s.layer === 2 ? s.side : s.x >= p.x ? 1 : -1;
     const above = s.above ? -1 : 1;
+    const here = s.node.id === frame.current;
     const width = retro.width(s.node.name, 8, { tag: true }) + pad;
-    const h = 23;
+    const h = 23 + (here ? current.height : 0);
     const gap = Math.max(11, s.r + 6);
     const limits = s.layer === 2 ? [222, 154, 110] : [184, 137, 99];
     for (const limit of limits) {
-        const w = Math.min(limit, width);
+        const w = Math.max(here ? current.width : 0, Math.min(limit, width));
         const positions = [
             [s.x + side * (w / 2 + gap), s.y],
             [s.x, s.y + above * (h / 2 + gap)],
@@ -207,6 +216,11 @@ function satelliteLabel(frame, s, p, occupied, pad) {
         }
         if (width <= limits[limits.length - 1]) break;
     }
+    if (here) {
+        const w = current.width;
+        const x = Math.max(4, Math.min(frame.width - w - 4, s.x - w / 2));
+        return { x, y: s.y < frame.mid.y ? s.y + gap : s.y - gap - h, w, h };
+    }
 }
 
 function render(frame, state, hover) {
@@ -216,6 +230,8 @@ function render(frame, state, hover) {
         occupied = [],
         nested = [];
     const points = frame.points.filter((p) => p.dragLabel || inView(p, frame));
+    const active = frame.visible[frame.current];
+    if (active) points.sort((a, b) => Number(b === active) - Number(a === active));
     let dragged;
     // Reserve all visible stars first. A visible star must still open its
     // own conversation when its caption doesn't fit.
@@ -230,15 +246,17 @@ function render(frame, state, hover) {
     }
     for (const p of points) {
         if (p.labelOpacity < 0.01) continue;
-        const tag = caption(p, frame, state, hover === p.node.id || state.selected === p.node.id, occupied);
+        const hot = p === active || hover === p.node.id || state.selected === p.node.id;
+        const tag = caption(p, frame, state, hot, occupied);
         if (p.dragLabel) dragged = tag;
         else if (tag) labels.push(tag);
     }
-    // Keep primary plates stable. Give the next generation first choice
-    // of space, then fit quieter labels next to the smaller stars.
-    nested.sort((a, b) => a.s.layer - b.s.layer);
+    // Reserve a label for the current chat before the other nested stars.
+    const priority = ({ s }) => (s.node.id === frame.current ? 0 : s.layer);
+    nested.sort((a, b) => priority(a) - priority(b));
     for (const { p, s } of nested) {
-        const hot = !!s.dragLabel || hover === s.node.id || state.selected === s.node.id;
+        const here = s.node.id === frame.current;
+        const hot = here || !!s.dragLabel || hover === s.node.id || state.selected === s.node.id;
         if (!hot && (labels.length >= 38 || (s.layer > 2 && p.r < 68 && state.layers === "auto"))) continue;
         const pad = s.node.native ? 32 : 14;
         const box = satelliteLabel(frame, s, p, occupied, pad);
@@ -251,12 +269,14 @@ function render(frame, state, hover) {
                 pin: { left: box.x, top: box.y },
                 w: box.w,
                 h: box.h,
+                pt: here ? current.height : 0,
                 gap: 5,
                 center: true,
                 opacity: p.labelOpacity,
             },
             [
                 plate(box, p.node.color, hot, true),
+                here && current.render(box.w, s.node.name),
                 frame.write("child-" + s.node.id, s.node.name, {
                     size: 8,
                     tag: true,
@@ -275,6 +295,15 @@ function render(frame, state, hover) {
         const c = node.color;
         const shapes = [],
             glows = [];
+        if (p === active) {
+            shapes.push({
+                kind: "circle",
+                center: [x, y],
+                radius: Math.min(24, Math.max(12, r * 0.18)),
+                stroke: palette.gold,
+                strokeWidth: 2,
+            });
+        }
         if (!p.shaderFlare) {
             const power = 0.55 + p.strength;
             glows.push(halo(x, y, r * 1.18, c, Math.round(108 * power).toString(16)));
@@ -282,7 +311,7 @@ function render(frame, state, hover) {
             secondary(glows, shapes, x, y, Math.max(3, r * 0.061) * power, c, Math.min(1, power));
         }
         for (const s of p.satellites) {
-            const hot = s.node.id === hover || s.node.id === state.selected;
+            const hot = s.node.id === frame.current || s.node.id === hover || s.node.id === state.selected;
             const color = hot ? palette.gold : c;
             if (s.node.children.length) {
                 const radius = Math.max(18, s.span * 1.42);

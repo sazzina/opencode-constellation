@@ -89,9 +89,9 @@ Switch to **Tree** to trace a conversation back to the question that started it.
 
 ## Working with conversations
 
-The floating **Constellation** minimap marks your current conversation in gold. Click a nearby dot to switch sessions, or click the blue diamond or anywhere on the **Parent** row to go back one level. Scroll over the minimap to zoom from 55% to 150%. Zoom out to see up to three generations of ancestors.
+Click the floating **Constellation** minimap’s title, its gold dot or empty space to open the full map. A gold **You are here** label marks the conversation you came from in both **Clusters** and **Tree**. The map reveals it if it was offscreen or inside a collapsed branch. Inspecting another conversation leaves the marker on your original chat.
 
-Drag the card to move it. Click empty space on it to open the full map. The switch beside the Constellation title bar button hides or shows the card. OpenCode remembers the card’s position and visibility.
+Click a nearby dot to switch sessions, or click the blue diamond or the **Parent** row to go back one level. Scroll over the minimap to zoom from 55% to 150%. Zoom out to see up to three generations of ancestors. Drag the card to move it. The switch beside the Constellation title bar button hides or shows the card. OpenCode remembers its position and visibility.
 
 | What you want to do | How |
 | --- | --- |
