@@ -114,9 +114,14 @@ function bar(c) {
             w > 830 && retro.text("Constellation", { size: 22, color: ink }),
             w > 945 && separator(),
             control(
-                "Choose workspace",
+                c.live ? "Open recent sessions" : "Choose workspace",
                 () => send("sources"),
-                { w: workspaceWidth, gap: 7, fill: panel },
+                {
+                    w: workspaceWidth,
+                    gap: 7,
+                    fill: panel,
+                    help: c.live ? "Open a recent conversation" : "Choose an offline demo",
+                },
                 [
                     art.symbol(c.source === "native" && c.live ? "speech-bubble" : "flask", 15, accent),
                     w > 945 &&
@@ -164,7 +169,7 @@ function breadcrumb(c) {
         if (items.length) items.push(art.symbol("chevron-right", 13, palette.sky));
         const n = c.tree.by[id];
         items.push(
-            control("Go to " + id, () => c.send("visit", id), { px: 5, maxW: 180 }, [
+            control("Go to " + id, () => c.send(n.onlySession ? "focus" : "visit", id), { px: 5, maxW: 180 }, [
                 retro.text(n.name, {
                     size: 14,
                     color: n === c.selected ? ink : soft,
@@ -273,7 +278,7 @@ function controls(c) {
     const showLinks = s.view === "tree" && s.links;
     const hovered = c.tree.by[c.hover];
     const hint =
-        c.tree.native && s.scope === "root"
+        c.tree.native && s.scope === "root" && c.tree.by.root.children.some((node) => node.sessions > 1)
             ? "Click a project to explore · Click a chat to open · Shift-click to inspect"
             : isTree
               ? "Click to open · Shift-click to inspect"
@@ -293,7 +298,12 @@ function controls(c) {
                 text(
                     c.source === "native"
                         ? hovered
-                            ? hovered.name + (hovered.parent !== "root" ? "  /  " + c.tree.by[hovered.parent].name : "")
+                            ? hovered.onlySession
+                                ? "Open " + hovered.onlySession.name
+                                : hovered.name +
+                                  (hovered.parent && hovered.parent !== "root"
+                                      ? "  /  " + c.tree.by[hovered.parent].name
+                                      : "")
                             : hint
                         : s.view === "tree"
                           ? "Branch"
@@ -375,7 +385,11 @@ function children(c, n) {
                         retro.text(child.name, { size: 14, color: ink, maxW: c.side - 138, wrap: true }),
                     ]),
                     !session && text(String(child.sessions), 12, soft),
-                    art.symbol(child.native ? "arrow-up-right" : "chevron-right", 14, palette.muted),
+                    art.symbol(
+                        child.native || child.onlySession ? "arrow-up-right" : "chevron-right",
+                        14,
+                        palette.muted
+                    ),
                 ].filter(Boolean)
             );
         }),
@@ -596,7 +610,7 @@ function inspector(c) {
                 ),
                 control(
                     inProject ? "View project" : "Open parent",
-                    () => send("visit", n.parent),
+                    () => send(inProject ? "focus" : "visit", n.parent),
                     { w: inner, h: 46, gap: 8, px: 7, fill: panel },
                     [
                         art.symbol(inProject ? "folder" : "branch", 16, n.color),
@@ -689,7 +703,41 @@ function sourceName(key, live) {
     return "Robotics sample";
 }
 
+function recent(c) {
+    const limit = model.clamp(Math.floor((c.height - c.header - 68) / 52), 1, 7);
+    const items = c.tree.list
+        .filter((node) => node.native)
+        .sort((a, b) => (b.native.updated ?? 0) - (a.native.updated ?? 0))
+        .slice(0, limit);
+    const w = Math.min(336, c.width - 24);
+    const h = 48 + Math.max(1, items.length) * 52;
+    return ui.col(
+        {
+            pin: { left: c.width >= 1160 ? 230 : c.width > 830 ? 176 : 12, top: c.header - 5 },
+            w,
+            h,
+            pad: 12,
+            gap: 2,
+        },
+        [
+            chamfer.plate(w, h, panel, rail, 5),
+            caption("RECENT SESSIONS"),
+            ...items.map((n) =>
+                row(
+                    n.name,
+                    c.tree.by[n.projectKey].name,
+                    art.symbol("speech-bubble", 16, n.color),
+                    () => c.send("visit", n.id),
+                    "Open " + n.id
+                )
+            ),
+            !items.length && text(c.frame.loading ? "Loading conversations…" : "No open conversations yet.", 14, soft),
+        ].filter(Boolean)
+    );
+}
+
 function sources(c) {
+    if (c.live) return recent(c);
     return ui.col(
         {
             pin: { left: c.width >= 1160 ? 198 : c.width > 945 ? 167 : 12, top: c.header - 5 },
@@ -708,9 +756,7 @@ function sources(c) {
                         ? "Five subjects with example chats"
                         : key === "robotics"
                           ? "Explore a single project in depth"
-                          : c.live
-                            ? "Load or refresh known sessions"
-                            : "Offline sessions from OpenCode",
+                          : "Offline sessions from OpenCode",
                     art.symbol(c.source === key ? "check" : "folder", 16, c.source === key ? accent : soft),
                     () => c.send("source", key),
                     "Workspace " + key
@@ -817,7 +863,10 @@ function render(view, c) {
                 ),
             ]),
             c.query && results(c),
-            c.mode.kind === "sources" && sources(c),
+            c.mode.kind === "sources" &&
+                view.Memo("sources", [c.tree.revision, c.source, c.live, c.width, c.height, f.loading].join(":"), () =>
+                    sources(c)
+                ),
         ].filter(Boolean)
     );
 }

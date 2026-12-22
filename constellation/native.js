@@ -109,11 +109,26 @@ function create(ctx) {
     let scan = { kind: "idle" };
 
     // Local fallback for unavailable servers and the source for offline fixtures.
-    function project() {
+    function project(current, indexed = []) {
         const rows = new Map();
         for (const session of Sessions.List()) {
             const node = conversation(session);
             if (!rows.has(node.id)) rows.set(node.id, node);
+        }
+        if (current) {
+            let node = conversation(current);
+            rows.set(node.id, node);
+            // A routed child can arrive before its parent appears in the
+            // desktop list. Recover the visible ancestry on this server only.
+            for (let depth = 0; depth < 3 && node.parent !== "root"; depth++) {
+                const id = node.native.parentId || node.native.forkId;
+                const known = rows.get(node.parent) ?? indexed.find((item) => item.id === node.parent);
+                const session = !known && Sessions.Get(id, current.serverId);
+                const parent = known || (session && conversation(session));
+                if (!parent || parent.id !== node.parent) break;
+                rows.set(parent.id, parent);
+                node = parent;
+            }
         }
         return grouped(rows);
     }
@@ -242,7 +257,7 @@ function create(ctx) {
         }
     }
 
-    return { live, empty: () => [root()], project, load, open, canCreate, child };
+    return { live, empty: () => [root()], project, load, open, canCreate, child, fromServer };
 }
 
-module.exports = { create };
+module.exports = { create, identity };

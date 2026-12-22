@@ -34,7 +34,7 @@ function hit(frame, event) {
         for (const child of p.satellites || []) {
             if (child.label && near(x, y, child.label)) return child;
             const distance = Math.hypot(x - child.x, y - child.y);
-            if (distance < Math.max(10, child.r + 5) && distance < dist) {
+            if (distance < Math.max(14, child.r + 6) && distance < dist) {
                 candidate = child;
                 dist = distance;
             }

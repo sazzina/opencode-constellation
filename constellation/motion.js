@@ -26,11 +26,12 @@ function create(ctx, refresh) {
         if (kind === "rest") return stop();
         const update = () => frame.glow?.(clock.Now() - origin);
         update();
+        const tick = frame.typing || frame.transmitting ? refresh : update;
         if (phase.kind === "playing") {
-            phase.tick = frame.typing ? refresh : update;
+            phase.tick = tick;
             return;
         }
-        const run = { kind: "playing", tick: frame.typing ? refresh : update };
+        const run = { kind: "playing", tick };
         phase = run;
         run.handle = task.defer(async () => {
             while (phase === run) {
@@ -64,7 +65,7 @@ function create(ctx, refresh) {
             labels.sweep();
             last = seen;
             delete frame.write;
-            step(frame.motion && (frame.typing || frame.glow) ? "play" : "rest", frame);
+            step(frame.motion && (frame.typing || frame.transmitting || frame.glow) ? "play" : "rest", frame);
         };
     }
 

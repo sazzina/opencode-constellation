@@ -81,9 +81,14 @@ Switch to **Tree** to trace a conversation back to the question that started it.
 
 ## Working with conversations
 
+The floating **Constellation** minimap marks your current conversation in gold. Click a nearby dot to switch sessions, or click the blue diamond or anywhere on the **Parent** row to go back one level. Scroll over the minimap to zoom from 55% to 150%. Zoom out to see up to three generations of ancestors.
+
+Drag the card to move it. Click empty space on it to open the full map. The switch beside the Constellation title bar button hides or shows the card. OpenCode remembers the card’s position and visibility.
+
 | What you want to do | How |
 | --- | --- |
 | Return to a chat | Click its star, node, label, or search result. |
+| Find a recent chat | Open the recent sessions menu in the full map’s top bar. |
 | See where it came from | Shift-click or right-click a conversation to inspect its project, parent and children. |
 | Follow one branch | Choose **Focus** in the inspector. Use the back arrow or **Esc** to step out. |
 | Work on a subtask | Inspect a writable session, choose **New child**, then **Create and open**. |

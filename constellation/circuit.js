@@ -376,7 +376,9 @@ function render(frame, state, selected, hover) {
                 ? ""
                 : n.native
                   ? n.sessions - 1 + (n.sessions === 2 ? " descendant" : " descendants")
-                  : n.sessions + (n.sessions === 1 ? " session" : " sessions");
+                  : n.onlySession
+                    ? "Open session"
+                    : n.sessions + (n.sessions === 1 ? " session" : " sessions");
         const title = retro.width(n.name, size, { tag: true });
         const w = Math.min(room, limit, Math.max(58, retro.width(count, 14) + 16, title + 16 + overhead));
         if (w < 48) continue;
@@ -494,6 +496,7 @@ function render(frame, state, selected, hover) {
     for (let i = 0; i < shapes.length; i += 360)
         layers.push(ui.canvas({ ...bounds, key: "traces-" + i, shapes: shapes.slice(i, i + 360) }));
     if (branches.length) layers.push(frame.flow.layer(frame, branches, bounds));
+    if (frame.traffic) layers.push(frame.traffic);
     for (let i = 0; i < dots.length; i += 360)
         layers.push(ui.canvas({ ...bounds, key: "nodes-" + i, shapes: dots.slice(i, i + 360) }));
     return ui.box({ ...bounds, w: frame.contentWidth, clip: true }, [...layers, ...labels]);

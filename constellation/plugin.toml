@@ -1,6 +1,6 @@
 id = "constellation"
 name = "Constellation"
-version = "0.1.0"
+version = "0.1.1"
 contract = "1.22"
 description = "Explore, open and branch your OpenCode conversations."
 entry = "init.js"

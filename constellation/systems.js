@@ -83,7 +83,7 @@ function caption(p, frame, pinned, hot, occupied) {
     const compact = p.dense || frame.width < 900;
     const size = compact ? 8 : session && node.name.length > 24 ? 10 : 12;
     const icon = compact ? 15 : 18;
-    const pad = icon + 28 + (pinned ? 20 : 0) + (node.native ? 20 : 0);
+    const pad = icon + 28 + (pinned ? 20 : 0) + (node.native || node.onlySession ? 20 : 0);
     const limit = p.dense ? Math.max(116, Math.min(312, p.column - 24)) : Math.min(frame.width * 0.6, 338);
     const textWidth = retro.width(node.name, size, { tag: true });
     const count = node.sessions - Number(session);
@@ -131,7 +131,7 @@ function caption(p, frame, pinned, hot, occupied) {
                         color: ink,
                     }),
                     pinned && art.symbol("pin", 13, node.color),
-                    node.native && art.symbol("arrow-up-right", 14, hot ? ink : palette.soft),
+                    (node.native || node.onlySession) && art.symbol("arrow-up-right", 14, hot ? ink : palette.soft),
                 ].filter(Boolean)
             ),
             branch &&
@@ -293,6 +293,7 @@ function render(frame, state, hover) {
             );
         }
     }
+    if (frame.traffic) layers.push(frame.traffic);
     return ui.box(bounds, [...layers, ...labels]);
 }
 

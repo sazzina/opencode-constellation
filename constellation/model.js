@@ -153,6 +153,11 @@ function conversations(state, source) {
         }
     }
     totals(list, by, 4);
+    // A one-chat project has a single unambiguous destination, even with
+    // deeper layers hidden. Count the entire branch, including children.
+    for (const project of root.children) {
+        if (project.sessions === 1) project.onlySession = project.children[0];
+    }
     if (!by[state.scope]?.children.length && state.scope !== "root") {
         state.scope = by[state.scope]?.parent || "root";
         state.camera = navigation.home();

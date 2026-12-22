@@ -97,7 +97,7 @@ function reveal(props, face, step, shown, caret, color) {
     );
 }
 
-function text(value, { size, color, maxW, wrap, progress = 1, cursor = true, tag = false, cache }) {
+function text(value, { size, color, maxW, wrap, progress = 1, cursor = true, tag = false, cache, glow = false }) {
     const face = tag ? pixel : reading;
     const step = (size * face.advance) / face.em;
     const chars = Array.from(value);
@@ -125,6 +125,13 @@ function text(value, { size, color, maxW, wrap, progress = 1, cursor = true, tag
             return shown === line.length ? ui.image(props) : reveal(props, face, step, shown, caret, color);
         }
         const shapes = outlines(face, line, shown).map((d) => ({ kind: "path", d, fill: color }));
+        if (glow) {
+            const halo = shapes.flatMap(({ d }) => [
+                { kind: "path", d, stroke: "#FFFFFF12", strokeWidth: 5, join: "round" },
+                { kind: "path", d, stroke: "#FFFFFF22", strokeWidth: 2.4, join: "round" },
+            ]);
+            shapes.unshift(...halo);
+        }
         if (caret)
             shapes.push({
                 kind: "rect",

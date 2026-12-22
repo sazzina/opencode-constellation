@@ -37,7 +37,24 @@ module.exports = plugin.defineWindow((ctx) => {
         warning = "",
         frame,
         results = [];
-    let source, state, tree, native;
+    let source, state, tree;
+    const native = require("./native").create(ctx);
+    const traffic = require("./traffic").create(ctx, refresh, (server, data) => {
+        const child = native.fromServer({ ...data, id: data.sessionID }, server);
+        if (!child || tree.by[child.id] || !tree.by[child.parent]?.native) return;
+        child.projectKey = tree.by[child.parent].projectKey;
+        source.nodes.push(child);
+        rebuild();
+        refresh();
+    });
+    const minimap = require("./minimap").register(
+        ctx,
+        native,
+        () => (open ? null : { entry: getSource("native"), tree: source?.key === "native" ? tree : null }),
+        toggle,
+        openSession,
+        warn
+    );
 
     function refresh() {
         signal.Fire();
@@ -138,7 +155,10 @@ module.exports = plugin.defineWindow((ctx) => {
             rebuild();
             inspector = wantsInspector();
             hover = null;
-            gesture = { kind: "idle" };
+            // The index can finish between mouse-down and mouse-up. Only
+            // carry a press across the refresh if its target still exists.
+            const pressed = gesture.kind === "pressed" && tree.by[gesture.node?.id];
+            gesture = pressed ? { ...gesture, node: pressed } : { kind: "idle" };
             if (!nodes) warning = "Could not load all branches. Showing sessions known to this window.";
             refresh();
         });
@@ -155,20 +175,14 @@ module.exports = plugin.defineWindow((ctx) => {
             if (mode !== action) return;
             mode = { kind: "browse" };
             if (!child) return warn("Could not confirm the new child. Refresh sessions before trying again.");
-            source.nodes.push(child);
+            if (!tree.by[child.id]) source.nodes.push(child);
             rebuild();
             openSession(tree.by[child.id]);
         });
     }
 
-    function activate(key) {
-        settle();
-        if (shader === undefined) {
-            shader = Shaders.Load("nebula.wgsl");
-            if (shader) gravity = require("./gravity").create(ctx);
-            flow = require("./flow").create(Shaders);
-        }
-        if (!native) native = require("./native").create(ctx);
+    // Reading the saved view for a conversation doesn't start shaders or a server scan.
+    function getSource(key) {
         if (!cache[key]) {
             const sample =
                 key === "robotics" ? require("./robotics") : key === "sample" ? require("./conversations") : null;
@@ -189,11 +203,13 @@ module.exports = plugin.defineWindow((ctx) => {
                 App,
                 file,
                 (data) => {
-                    if (entry.index?.kind === "loading" && entry.nodes.length === 1) {
+                    if (!entry.nodes.length || (entry.index?.kind === "loading" && entry.nodes.length === 1)) {
                         entry.pending = data;
+                        minimap.refresh();
                         return;
                     }
                     entry.state = model.restore(data, entry);
+                    if (key === "native") minimap.refresh();
                     if (source !== entry) return;
                     state = entry.state;
                     rebuild();
@@ -205,7 +221,20 @@ module.exports = plugin.defineWindow((ctx) => {
             cache[key] = entry;
             entry.store.load();
         }
-        source = cache[key];
+        return cache[key];
+    }
+
+    function activate(key) {
+        settle();
+        // Fictional topic maps have no session IDs and belong only in the offline demo.
+        if (native.live()) key = "native";
+        if (shader === undefined) {
+            shader = Shaders.Load("nebula.wgsl");
+            if (shader) gravity = require("./gravity").create(ctx);
+            flow = require("./flow").create(Shaders);
+        }
+        source = getSource(key);
+        traffic.watch(key === "native" && native.live() ? Servers.Current() : null);
         if (key === "native") {
             if (native.live()) {
                 if (!source.index || source.index.server !== Servers.Current()) {
@@ -218,7 +247,8 @@ module.exports = plugin.defineWindow((ctx) => {
                 const starter = !source.nodes.length && startup === "open";
                 source.nodes = native.project();
                 if (starter) source.state.membership = require("./sample").layout(source.nodes);
-                source.state = model.restore(source.state, source);
+                source.state = model.restore(source.pending ?? source.state, source);
+                delete source.pending;
             }
         }
         state = source.state;
@@ -240,14 +270,19 @@ module.exports = plugin.defineWindow((ctx) => {
         replies.refresh();
         if (open && (!source || source.key === "native")) activate(source ? source.key : defaultSource());
         if (!open) {
-            motion.close();
-            gravity?.stop();
+            traffic.watch(null);
             settle();
             search.Blur();
             edit.Blur();
             mode = { kind: "browse" };
             gesture = { kind: "idle" };
         }
+        minimap.transition(open, () => {
+            if (!open) {
+                motion.close();
+                gravity?.stop();
+            }
+        });
         refresh();
     }
 
@@ -278,11 +313,13 @@ module.exports = plugin.defineWindow((ctx) => {
     // or centering. Only nodes with a verified OpenCode identity can route.
     function openSession(node) {
         if (!native.open(node)) {
+            if (!open) return ctx.GetService("Toast").Info("Session unavailable", "Refresh sessions in Constellation.");
             search.SetText("");
             search.Blur();
             return warn("This session is unavailable. Refresh the session list.");
         }
         replies.opened(node);
+        if (!open) return;
         search.SetText("");
         hover = null;
         toggle();
@@ -378,7 +415,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const dx = e.x - gesture.x,
             dy = e.y - gesture.y;
         const node = gesture.node;
-        if (gesture.kind === "pressed" && Math.hypot(dx, dy) > 4) {
+        if (gesture.kind === "pressed" && Math.hypot(dx, dy) > 7) {
             gesture = { kind: node && !gesture.embedded ? "move-branch" : "pan", x: gesture.x, y: gesture.y, node };
         }
         if (gesture.kind === "move-branch" && node.id === state.scope) gesture.kind = "pan";
@@ -412,7 +449,7 @@ module.exports = plugin.defineWindow((ctx) => {
         gesture = { kind: "idle" };
         if (click && node) {
             warning = "";
-            if (node.native && !inspect) return openSession(node);
+            if (!inspect && (node.native || node.onlySession)) return openSession(node.onlySession ?? node);
             if (inspect && tree.native) {
                 state.selected = node.id;
                 inspector = true;
@@ -445,16 +482,17 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function send(kind, value) {
+        if (!open) return;
         if (kind === "close") return toggle();
         if (mode.kind === "creating") return;
         if (flight.kind !== "rest") {
-            // Keep a visible target clickable while the camera finishes arriving.
-            if (
-                ["escape", "focus", "parent", "view", "visit"].includes(kind) ||
-                (kind === "down" && flight.progress > 0.7)
-            )
-                settle();
-            else return;
+            // Hit-test the displayed frame before settling. Ignore departing
+            // stars and empty space, but never swallow a visible session click.
+            if (kind === "down") {
+                const hit = map.hit(frame, value);
+                if (!hit || !hit.node.path.includes(state.scope)) return;
+            } else if (!["escape", "focus", "parent", "view", "visit", "open"].includes(kind)) return;
+            settle();
         }
         if (kind === "down" || kind === "move" || kind === "up") return pointer(kind, value);
         warning = "";
@@ -550,7 +588,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 return send("visit", results[0].id);
             case "visit": {
                 const target = tree.by[value];
-                if (target?.native) return openSession(target);
+                if (target?.native || target?.onlySession) return openSession(target.onlySession ?? target);
                 focus(value);
                 break;
             }
@@ -667,16 +705,11 @@ module.exports = plugin.defineWindow((ctx) => {
         if (key === "Escape") send("cancel");
     });
     ctx.AddCommand({ id: "toggle", title: "Toggle Constellation", bind: "ctrl+alt+m", group: "View", run: toggle });
-    ctx.AddTitlebarItem({
-        id: "map",
-        show: () => ({ label: "Constellation", icon: "branch-out", pressed: open }),
-        run: toggle,
-    });
     ctx.AddSlot({
         id: "workspace",
         at: "window.overlay",
         render(view, props) {
-            if (!open || !props.width || !props.height) return null;
+            if (!minimap.visible(open) || !props.width || !props.height) return null;
             if (!source) activate(defaultSource());
             const width = props.width,
                 height = props.height;
@@ -686,7 +719,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const panelAmount = inspector ? 1 : 0;
             const space = width >= 840 && inspector ? side : 0;
             const query = search.Text().trim().toLowerCase();
-            return view.Memo(
+            const content = view.Memo(
                 "workspace",
                 [width, height, signal.Version(), search.Version(), edit.Version(), view.reducedMotion].join("-"),
                 () => {
@@ -712,11 +745,12 @@ module.exports = plugin.defineWindow((ctx) => {
                     );
                     frame.loading = source.index?.kind === "loading";
                     frame.native = tree.native;
+                    if (tree.native) traffic.attach(frame, state, Servers.Current());
                     frame.skyWidth = state.view === "tree" ? frame.width : width;
                     frame.shader = shader;
                     if (state.view === "tree") {
                         gravity?.stop();
-                        if (frame.motion) frame.flow = flow;
+                        if (frame.motion && !tree.native) frame.flow = flow;
                     } else frame.gravity = gravity;
                     const finish = motion.begin(frame, source.key + ":" + state.view);
                     const result = workspace.render(view, {
@@ -751,6 +785,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     return result;
                 }
             );
+            return minimap.wrap(props, content);
         },
     });
 });
