@@ -1,0 +1,536 @@
+{
+  "now": 1792659400000,
+  "home": "/demo",
+  "projects": [
+    {
+      "id": "41746c6173000000",
+      "canonical": "/demo/projects/Atlas",
+      "vcs": "git",
+      "time": {
+        "created": 1790067400000,
+        "updated": 1792659280000,
+        "active": 1792659280000
+      },
+      "sandboxes": []
+    },
+    {
+      "id": "446179627265616b",
+      "canonical": "/demo/projects/Daybreak",
+      "vcs": "git",
+      "time": {
+        "created": 1790067400000,
+        "updated": 1792659280000,
+        "active": 1792659280000
+      },
+      "sandboxes": []
+    },
+    {
+      "id": "4e6562756c610000",
+      "canonical": "/demo/projects/Nebula",
+      "vcs": "git",
+      "time": {
+        "created": 1790067400000,
+        "updated": 1792659280000,
+        "active": 1792659280000
+      },
+      "sandboxes": []
+    },
+    {
+      "id": "536f756e64204c61",
+      "canonical": "/demo/projects/Sound Lab",
+      "vcs": "git",
+      "time": {
+        "created": 1790067400000,
+        "updated": 1792659280000,
+        "active": 1792659280000
+      },
+      "sandboxes": []
+    },
+    {
+      "id": "54797065204c6162",
+      "canonical": "/demo/projects/Type Lab",
+      "vcs": "git",
+      "time": {
+        "created": 1790067400000,
+        "updated": 1792659280000,
+        "active": 1792659280000
+      },
+      "sandboxes": []
+    }
+  ],
+  "sessions": [
+    {
+      "id": "ses_demo0001aaaaaaaaaaaaaaaa",
+      "projectID": "41746c6173000000",
+      "agent": "build",
+      "time": {
+        "created": 1792659399000,
+        "updated": 1792659399000,
+        "viewed": 1792659399000,
+        "idle": 1792659399000
+      },
+      "title": "Map legends",
+      "location": {
+        "directory": "/demo/projects/Atlas"
+      }
+    },
+    {
+      "id": "ses_demo0002aaaaaaaaaaaaaaaa",
+      "projectID": "41746c6173000000",
+      "agent": "build",
+      "time": {
+        "created": 1792659398000,
+        "updated": 1792659398000,
+        "viewed": 1792659398000,
+        "idle": 1792659398000
+      },
+      "title": "Landmarks",
+      "location": {
+        "directory": "/demo/projects/Atlas"
+      },
+      "parentID": "ses_demo0001aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0003aaaaaaaaaaaaaaaa",
+      "projectID": "41746c6173000000",
+      "agent": "build",
+      "time": {
+        "created": 1792659397000,
+        "updated": 1792659397000,
+        "viewed": 1792659397000,
+        "idle": 1792659397000
+      },
+      "title": "Walking routes",
+      "location": {
+        "directory": "/demo/projects/Atlas"
+      }
+    },
+    {
+      "id": "ses_demo0004aaaaaaaaaaaaaaaa",
+      "projectID": "446179627265616b",
+      "agent": "build",
+      "time": {
+        "created": 1792659396000,
+        "updated": 1792659396000,
+        "viewed": 1792659396000,
+        "idle": 1792659396000
+      },
+      "title": "Film outline",
+      "location": {
+        "directory": "/demo/projects/Daybreak"
+      }
+    },
+    {
+      "id": "ses_demo0005aaaaaaaaaaaaaaaa",
+      "projectID": "446179627265616b",
+      "agent": "build",
+      "time": {
+        "created": 1792659395000,
+        "updated": 1792659395000,
+        "viewed": 1792659395000,
+        "idle": 1792659395000
+      },
+      "title": "Story beats",
+      "location": {
+        "directory": "/demo/projects/Daybreak"
+      },
+      "parentID": "ses_demo0004aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0006aaaaaaaaaaaaaaaa",
+      "projectID": "446179627265616b",
+      "agent": "build",
+      "time": {
+        "created": 1792659394000,
+        "updated": 1792659394000,
+        "viewed": 1792659394000,
+        "idle": 1792659394000
+      },
+      "title": "Dialogue",
+      "location": {
+        "directory": "/demo/projects/Daybreak"
+      }
+    },
+    {
+      "id": "ses_demo0007aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659393000,
+        "updated": 1792659393000,
+        "viewed": 1792659393000,
+        "idle": 1792659393000
+      },
+      "title": "Star field",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      }
+    },
+    {
+      "id": "ses_demo0008aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659392000,
+        "updated": 1792659392000,
+        "viewed": 1792659392000,
+        "idle": 1792659392000
+      },
+      "title": "Light falloff",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0007aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0009aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659391000,
+        "updated": 1792659391000,
+        "viewed": 1792659391000,
+        "idle": 1792659391000
+      },
+      "title": "Star flares",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0008aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0010aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659390000,
+        "updated": 1792659390000,
+        "viewed": 1792659390000,
+        "idle": 1792659390000
+      },
+      "title": "Color palette",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0008aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0011aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659389000,
+        "updated": 1792659389000,
+        "viewed": 1792659389000,
+        "idle": 1792659389000
+      },
+      "title": "Depth cues",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0007aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0012aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659388000,
+        "updated": 1792659388000,
+        "viewed": 1792659388000,
+        "idle": 1792659388000
+      },
+      "title": "Navigation",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      }
+    },
+    {
+      "id": "ses_demo0013aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659387000,
+        "updated": 1792659387000,
+        "viewed": 1792659387000,
+        "idle": 1792659387000
+      },
+      "title": "Zoom levels",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0012aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0014aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659386000,
+        "updated": 1792659386000,
+        "viewed": 1792659386000,
+        "idle": 1792659386000
+      },
+      "title": "Camera easing",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0013aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0015aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659385000,
+        "updated": 1792659385000,
+        "viewed": 1792659385000,
+        "idle": 1792659385000
+      },
+      "title": "Branch focus",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0012aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0016aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659384000,
+        "updated": 1792659384000,
+        "viewed": 1792659384000,
+        "idle": 1792659384000
+      },
+      "title": "Motion",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      }
+    },
+    {
+      "id": "ses_demo0017aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659383000,
+        "updated": 1792659383000,
+        "viewed": 1792659383000,
+        "idle": 1792659383000
+      },
+      "title": "Particles",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0016aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0018aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659382000,
+        "updated": 1792659382000,
+        "viewed": 1792659382000,
+        "idle": 1792659382000
+      },
+      "title": "Gravity",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0017aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0019aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659381000,
+        "updated": 1792659381000,
+        "viewed": 1792659381000,
+        "idle": 1792659381000
+      },
+      "title": "Inertia",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0017aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0020aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659380000,
+        "updated": 1792659380000,
+        "viewed": 1792659380000,
+        "idle": 1792659380000
+      },
+      "title": "Data pulses",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0016aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0021aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659379000,
+        "updated": 1792659379000,
+        "viewed": 1792659379000,
+        "idle": 1792659379000
+      },
+      "title": "Interface",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      }
+    },
+    {
+      "id": "ses_demo0022aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659378000,
+        "updated": 1792659378000,
+        "viewed": 1792659378000,
+        "idle": 1792659378000
+      },
+      "title": "Tag design",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0021aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0023aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659377000,
+        "updated": 1792659377000,
+        "viewed": 1792659377000,
+        "idle": 1792659377000
+      },
+      "title": "Contrast",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0022aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0024aaaaaaaaaaaaaaaa",
+      "projectID": "4e6562756c610000",
+      "agent": "build",
+      "time": {
+        "created": 1792659376000,
+        "updated": 1792659376000,
+        "viewed": 1792659376000,
+        "idle": 1792659376000
+      },
+      "title": "Keyboard",
+      "location": {
+        "directory": "/demo/projects/Nebula"
+      },
+      "parentID": "ses_demo0021aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0025aaaaaaaaaaaaaaaa",
+      "projectID": "536f756e64204c61",
+      "agent": "build",
+      "time": {
+        "created": 1792659375000,
+        "updated": 1792659375000,
+        "viewed": 1792659375000,
+        "idle": 1792659375000
+      },
+      "title": "Field recordings",
+      "location": {
+        "directory": "/demo/projects/Sound Lab"
+      }
+    },
+    {
+      "id": "ses_demo0026aaaaaaaaaaaaaaaa",
+      "projectID": "536f756e64204c61",
+      "agent": "build",
+      "time": {
+        "created": 1792659374000,
+        "updated": 1792659374000,
+        "viewed": 1792659374000,
+        "idle": 1792659374000
+      },
+      "title": "Room tone",
+      "location": {
+        "directory": "/demo/projects/Sound Lab"
+      },
+      "parentID": "ses_demo0025aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0027aaaaaaaaaaaaaaaa",
+      "projectID": "536f756e64204c61",
+      "agent": "build",
+      "time": {
+        "created": 1792659373000,
+        "updated": 1792659373000,
+        "viewed": 1792659373000,
+        "idle": 1792659373000
+      },
+      "title": "Synth patches",
+      "location": {
+        "directory": "/demo/projects/Sound Lab"
+      }
+    },
+    {
+      "id": "ses_demo0028aaaaaaaaaaaaaaaa",
+      "projectID": "54797065204c6162",
+      "agent": "build",
+      "time": {
+        "created": 1792659372000,
+        "updated": 1792659372000,
+        "viewed": 1792659372000,
+        "idle": 1792659372000
+      },
+      "title": "Font pairing",
+      "location": {
+        "directory": "/demo/projects/Type Lab"
+      }
+    },
+    {
+      "id": "ses_demo0029aaaaaaaaaaaaaaaa",
+      "projectID": "54797065204c6162",
+      "agent": "build",
+      "time": {
+        "created": 1792659371000,
+        "updated": 1792659371000,
+        "viewed": 1792659371000,
+        "idle": 1792659371000
+      },
+      "title": "Pixel fonts",
+      "location": {
+        "directory": "/demo/projects/Type Lab"
+      },
+      "parentID": "ses_demo0028aaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ses_demo0030aaaaaaaaaaaaaaaa",
+      "projectID": "54797065204c6162",
+      "agent": "build",
+      "time": {
+        "created": 1792659370000,
+        "updated": 1792659370000,
+        "viewed": 1792659370000,
+        "idle": 1792659370000
+      },
+      "title": "Typesetting",
+      "location": {
+        "directory": "/demo/projects/Type Lab"
+      }
+    }
+  ],
+  "messages": {},
+  "open": "ses_demo0001aaaaaaaaaaaaaaaa",
+  "tabs": [
+    "ses_demo0001aaaaaaaaaaaaaaaa"
+  ]
+}

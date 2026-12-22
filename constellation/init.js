@@ -1,0 +1,756 @@
+const plugin = require("@opencode/plugin");
+const model = require("./model");
+const nav = require("./navigation");
+const map = require("./map");
+const workspace = require("./workspace");
+const storage = require("./storage");
+
+module.exports = plugin.defineWindow((ctx) => {
+    const App = ctx.GetService("App");
+    const signal = ctx.CreateSignal();
+    const search = ctx.CreateEditor("");
+    const edit = ctx.CreateEditor("");
+    const cache = {};
+    const startup = App.Arg("constellation");
+    let open = ["open", "sessions", "topics"].includes(startup);
+    const replies = require("./child-reply").register(
+        ctx,
+        () => open,
+        () => cache.native?.nodes || []
+    );
+    let inspector = false;
+    let flight = { kind: "rest" };
+    let detail = { kind: "rest" };
+    const Servers = ctx.GetService("Servers");
+    const System = ctx.GetService("System");
+    const Shaders = ctx.GetService("Shaders");
+    const motion = require("./motion").create(ctx, refresh);
+    let shader, gravity, flow;
+    App.VisibilityChanged.Connect((visible) => {
+        motion.step(visible ? "show" : "hide");
+        if (!visible) gravity?.stop();
+        else if (open) refresh();
+    });
+    let mode = { kind: "browse" };
+    let gesture = { kind: "idle" };
+    let hover = null,
+        warning = "",
+        frame,
+        results = [];
+    let source, state, tree, native;
+
+    function refresh() {
+        signal.Fire();
+    }
+
+    ctx.BindHotState(
+        () => ({ open, inspector, key: source && source.key }),
+        (previous) => {
+            if (!previous) return;
+            open = previous.open;
+            inspector = previous.inspector;
+            if (open && previous.key) activate(previous.key);
+        }
+    );
+
+    function warn(message) {
+        warning = message;
+        refresh();
+    }
+
+    function stopDetail() {
+        if (detail.kind === "easing" || detail.kind === "branch") task.cancel(detail.handle);
+        detail = { kind: "rest" };
+    }
+
+    function reveal(from, to, id) {
+        stopDetail();
+        if (from === to || App.ReducedMotion()) return;
+        const duration = 165 + 380 * Math.abs(to - from);
+        const start = System.Now();
+        const tween = id ? { kind: "branch", id, value: from } : { kind: "easing", value: from };
+        detail = tween;
+        tween.handle = task.spawn(async () => {
+            while (detail === tween) {
+                await task.wait(1 / 90);
+                if (detail !== tween) return;
+                const elapsed = Math.max(0, System.Now() - start);
+                if (elapsed >= duration) detail = { kind: "rest" };
+                else tween.value = from + (to - from) * (elapsed / duration);
+                refresh();
+            }
+        });
+    }
+
+    function settle() {
+        stopDetail();
+        if (flight.kind === "rest") return;
+        task.cancel(flight.handle);
+        flight = { kind: "rest" };
+        source.store.save(state);
+    }
+
+    function travel(kind, from, camera) {
+        if (App.ReducedMotion() || state.view !== "clusters") return;
+        const start = System.Now();
+        flight = { kind, from, camera, progress: 0 };
+        flight.handle = task.spawn(async () => {
+            while (flight.progress < 1) {
+                await task.wait(1 / 90);
+                flight.progress = model.clamp((System.Now() - start) / 740, 0, 1);
+                refresh();
+            }
+            flight = { kind: "rest" };
+            source.store.save(state);
+            refresh();
+        });
+    }
+
+    // Inspector rows can outlive many animation frames. Give a replacement
+    // tree its own identity, including refreshes with the same session count.
+    let revision = 0;
+    function rebuild() {
+        tree = model.build(state, source);
+        tree.revision = ++revision;
+    }
+
+    function wantsInspector() {
+        return state.selected !== state.scope;
+    }
+
+    // The desktop's first index can contain only root sessions. Fetch the
+    // complete hierarchy once on open/refresh, never from the animation loop.
+    function loadIndex(entry) {
+        const request = { kind: "loading", server: Servers.Current() };
+        entry.index = request;
+        task.defer(async () => {
+            const nodes = await native.load();
+            if (!open || source !== entry || entry.index !== request) return;
+            if (request.server !== Servers.Current()) {
+                activate("native");
+                return refresh();
+            }
+            settle();
+            entry.index = { kind: nodes ? "ready" : "offline", server: request.server };
+            entry.nodes = nodes ?? native.project();
+            state = entry.state = model.restore(entry.pending ?? state, entry);
+            delete entry.pending;
+            rebuild();
+            inspector = wantsInspector();
+            hover = null;
+            gesture = { kind: "idle" };
+            if (!nodes) warning = "Could not load all branches. Showing sessions known to this window.";
+            refresh();
+        });
+    }
+
+    function createChild(parent, title) {
+        if (!native.canCreate(parent)) return warn("Connect to the conversation’s server to create a child.");
+        const action = { kind: "creating", parent: parent.id };
+        mode = action;
+        edit.Blur();
+        refresh();
+        task.spawn(async () => {
+            const child = await native.child(parent, title);
+            if (mode !== action) return;
+            mode = { kind: "browse" };
+            if (!child) return warn("Could not confirm the new child. Refresh sessions before trying again.");
+            source.nodes.push(child);
+            rebuild();
+            openSession(tree.by[child.id]);
+        });
+    }
+
+    function activate(key) {
+        settle();
+        if (shader === undefined) {
+            shader = Shaders.Load("nebula.wgsl");
+            if (shader) gravity = require("./gravity").create(ctx);
+            flow = require("./flow").create(Shaders);
+        }
+        if (!native) native = require("./native").create(ctx);
+        if (!cache[key]) {
+            const sample =
+                key === "robotics" ? require("./robotics") : key === "sample" ? require("./conversations") : null;
+            const icons = {
+                sample: { slam: "robot", vision: "design", electric: "code", motion: "writing", control: "flask" },
+                robotics: { root: "robot" },
+            };
+            const entry = {
+                key,
+                icons: icons[key],
+                nodes: sample ? sample.project() : [],
+                links: sample ? sample.links : [],
+                state: model.initial(),
+            };
+            const file =
+                key === "native" ? (native.live() ? "native-v3.json" : "opencode-sample-v3.json") : key + "-v2.json";
+            entry.store = storage.create(
+                App,
+                file,
+                (data) => {
+                    if (entry.index?.kind === "loading" && entry.nodes.length === 1) {
+                        entry.pending = data;
+                        return;
+                    }
+                    entry.state = model.restore(data, entry);
+                    if (source !== entry) return;
+                    state = entry.state;
+                    rebuild();
+                    inspector = wantsInspector();
+                    refresh();
+                },
+                warn
+            );
+            cache[key] = entry;
+            entry.store.load();
+        }
+        source = cache[key];
+        if (key === "native") {
+            if (native.live()) {
+                if (!source.index || source.index.server !== Servers.Current()) {
+                    source.nodes = native.empty();
+                    source.pending = source.pending ?? source.state;
+                    source.state = model.initial();
+                }
+                loadIndex(source);
+            } else {
+                const starter = !source.nodes.length && startup === "open";
+                source.nodes = native.project();
+                if (starter) source.state.membership = require("./sample").layout(source.nodes);
+                source.state = model.restore(source.state, source);
+            }
+        }
+        state = source.state;
+        rebuild();
+        inspector = wantsInspector();
+        warning = "";
+        mode = { kind: "browse" };
+        gesture = { kind: "idle" };
+        hover = null;
+        search.SetText("");
+    }
+
+    function defaultSource() {
+        return startup === "topics" ? "sample" : "native";
+    }
+
+    function toggle() {
+        open = !open;
+        replies.refresh();
+        if (open && (!source || source.key === "native")) activate(source ? source.key : defaultSource());
+        if (!open) {
+            motion.close();
+            gravity?.stop();
+            settle();
+            search.Blur();
+            edit.Blur();
+            mode = { kind: "browse" };
+            gesture = { kind: "idle" };
+        }
+        refresh();
+    }
+
+    function zoom(factor, x, y) {
+        const cam = state.camera;
+        if (state.view === "clusters") {
+            if (factor < 1 && state.scope !== "root" && cam.zoom * factor < 0.68) return up();
+            if (factor > 1 && cam.zoom * factor > 1.62 && frame.points.length) {
+                const distance = (p) => Math.hypot(x - p.x, y - p.y);
+                const nearest = frame.points.reduce((a, b) => (distance(a) < distance(b) ? a : b));
+                if (nearest.node.children.length && distance(nearest) < Math.max(nearest.r * 2, frame.width * 0.24))
+                    return focus(nearest.node.id);
+            }
+        }
+        const z = model.clamp(cam.zoom * factor, 0.28, 5);
+        const k = (1 - cam.zoom / z) / frame.scale;
+        cam.x += (x - frame.mid.x) * k;
+        cam.y += (y - frame.mid.y) * k;
+        cam.zoom = z;
+    }
+
+    function up() {
+        const n = tree.by[state.scope];
+        focus(state.selected !== state.scope ? n.id : n.parent || "root");
+    }
+
+    // A session activation is distinct from selection for pinning, moving
+    // or centering. Only nodes with a verified OpenCode identity can route.
+    function openSession(node) {
+        if (!native.open(node)) {
+            search.SetText("");
+            search.Blur();
+            return warn("This session is unavailable. Refresh the session list.");
+        }
+        replies.opened(node);
+        search.SetText("");
+        hover = null;
+        toggle();
+    }
+
+    function focus(id) {
+        settle();
+        const n = tree.by[id];
+        if (!n) return;
+        const before = state.scope,
+            previous = state.camera;
+        const next = n.children.length || id === "root" ? id : n.parent;
+        const entering = tree.by[next].parent === before;
+        const leaving = tree.by[before].parent === next;
+        mode = { kind: "browse" };
+        hover = null;
+        search.SetText("");
+        search.Blur();
+        if (state.view === "clusters") state.cameras[before] = { ...previous };
+        state.scope = next;
+        state.selected = id;
+        state.camera =
+            next === before
+                ? previous
+                : leaving && state.view === "clusters" && state.cameras[next]
+                  ? { ...state.cameras[next] }
+                  : nav.home();
+        delete state.branches[next];
+        if (state.view === "tree" && id !== next) state.branches[next] = true;
+        inspector = wantsInspector();
+        if (entering || leaving) travel(entering ? "entering" : "leaving", before, previous);
+    }
+
+    function fit() {
+        const cam = state.camera;
+        const points = frame.points.filter((p) => !p.hidden);
+        if (!points.length) {
+            state.camera = nav.home();
+            return;
+        }
+        const margin = state.view === "tree" ? 0 : 1;
+        const xs = points.map((p) => p.x),
+            ys = points.map((p) => p.y);
+        const radius = margin * Math.max(...points.map((p) => p.r));
+        const left = Math.min(...xs) - radius,
+            right = Math.max(...xs) + radius;
+        const top = Math.min(...ys) - radius,
+            bottom = Math.max(...ys) + radius;
+        const ratio = Math.min(
+            ((frame.contentWidth ?? frame.width) - 230) / (right - left || 1),
+            (frame.height - 165) / (bottom - top || 1)
+        );
+        state.camera = {
+            x: cam.x + ((left + right) / 2 - frame.mid.x) / frame.scale,
+            y: cam.y + ((top + bottom) / 2 - frame.mid.y) / frame.scale,
+            zoom: model.clamp(cam.zoom * ratio, 0.28, 1),
+        };
+    }
+
+    function pointer(kind, e) {
+        if (kind === "down") {
+            const p = map.hit(frame, e);
+            gesture = {
+                kind: "pressed",
+                x: e.x,
+                y: e.y,
+                node: p && p.node,
+                inspect: e.shift || e.button === "right",
+                embedded: !!p?.embedded,
+            };
+            if (mode.kind === "sources" || search.Text()) {
+                mode = { kind: "browse" };
+                search.SetText("");
+                search.Blur();
+                refresh();
+            }
+            return;
+        }
+        if (gesture.kind === "idle") {
+            if (kind === "move") {
+                const p = map.hit(frame, e);
+                const id = p && p.node.id;
+                if (state.view === "clusters" && frame.motion && state.particles) {
+                    gravity?.look((e.x * 2) / frame.width - 1, (e.y * 2) / frame.height - 1);
+                }
+                if (id !== hover) {
+                    hover = id;
+                    refresh();
+                }
+            }
+            return;
+        }
+        const dx = e.x - gesture.x,
+            dy = e.y - gesture.y;
+        const node = gesture.node;
+        if (gesture.kind === "pressed" && Math.hypot(dx, dy) > 4) {
+            gesture = { kind: node && !gesture.embedded ? "move-branch" : "pan", x: gesture.x, y: gesture.y, node };
+        }
+        if (gesture.kind === "move-branch" && node.id === state.scope) gesture.kind = "pan";
+        if (gesture.kind === "move-branch" && !state.pins[node.id]) {
+            const cluster = state.view === "clusters";
+            if (cluster) {
+                const radius = frame.visible[node.id]?.r || 1;
+                gravity?.displace(node.id, dx / radius, dy / radius);
+            }
+            const offsets = cluster ? state.clusterOffsets : state.offsets;
+            for (const n of cluster ? [node] : tree.list) {
+                const at = n.path.indexOf(node.id);
+                if (at === -1 || n.path.slice(at).some((id) => state.pins[id])) continue;
+                const old = offsets[n.id] || { x: 0, y: 0 };
+                offsets[n.id] = { x: old.x + dx / frame.scale, y: old.y + dy / frame.scale };
+            }
+        } else if (gesture.kind === "pan") {
+            state.camera.x -= dx / frame.scale;
+            state.camera.y -= dy / frame.scale;
+        }
+        if (kind === "move") {
+            if (gesture.kind !== "pressed") {
+                gesture.x = e.x;
+                gesture.y = e.y;
+                refresh();
+            }
+            return;
+        }
+        const click = gesture.kind === "pressed";
+        const inspect = gesture.inspect;
+        gesture = { kind: "idle" };
+        if (click && node) {
+            warning = "";
+            if (node.native && !inspect) return openSession(node);
+            if (inspect && tree.native) {
+                state.selected = node.id;
+                inspector = true;
+                mode = { kind: "browse" };
+                source.store.save(state);
+                return refresh();
+            }
+            if (node.id === state.scope) {
+                inspector = !inspector || state.selected !== node.id;
+                state.selected = node.id;
+                mode = { kind: "browse" };
+            } else if (node.children.length) {
+                focus(node.id);
+            } else {
+                state.selected = node.id;
+                mode = { kind: "browse" };
+                inspector = true;
+            }
+        } else if (click) {
+            const edge = map.bridgeAt(frame, e);
+            if (edge) {
+                const link = edge.links[0];
+                state.selected = link.from.path.includes(edge.a.node.id) ? edge.a.node.id : edge.b.node.id;
+                mode = { kind: "evidence", id: link.from.id + "/" + link.to.id };
+                inspector = true;
+            }
+        }
+        if (flight.kind === "rest") source.store.save(state);
+        refresh();
+    }
+
+    function send(kind, value) {
+        if (kind === "close") return toggle();
+        if (mode.kind === "creating") return;
+        if (flight.kind !== "rest") {
+            // Keep a visible target clickable while the camera finishes arriving.
+            if (
+                ["escape", "focus", "parent", "view", "visit"].includes(kind) ||
+                (kind === "down" && flight.progress > 0.7)
+            )
+                settle();
+            else return;
+        }
+        if (kind === "down" || kind === "move" || kind === "up") return pointer(kind, value);
+        warning = "";
+        const n = tree.by[state.selected];
+        const before = model.depth(state, tree);
+        switch (kind) {
+            case "escape":
+                if (mode.kind === "browse" && !search.Text()) {
+                    if (state.scope === "root" && state.selected === "root") return toggle();
+                    up();
+                    break;
+                }
+                search.SetText("");
+                search.Blur();
+                edit.Blur();
+                mode = { kind: "browse" };
+                return refresh();
+            case "sources":
+                search.SetText("");
+                mode = { kind: mode.kind === "sources" ? "browse" : "sources" };
+                return refresh();
+            case "source":
+                activate(value);
+                return refresh();
+            case "inspector":
+                inspector = !inspector;
+                mode = { kind: "browse" };
+                return refresh();
+            case "parent":
+                up();
+                break;
+            case "view":
+                if (value === state.view) return;
+                stopDetail();
+                if (state.view === "clusters") state.cameras[state.scope] = { ...state.camera };
+                const distance = n.path.length - tree.by[state.scope].path.length;
+                const levels =
+                    value === "clusters" ? (state.layers === "auto" ? 3 : state.layers) : tree.by[state.scope].levels;
+                if (distance > levels) state.scope = n.parent || "root";
+                if (value === "tree" && n.id !== state.scope) {
+                    for (const id of n.path.slice(n.path.indexOf(state.scope), -1)) state.branches[id] = true;
+                }
+                state.view = value;
+                state.camera =
+                    value === "clusters" && state.cameras[state.scope] ? { ...state.cameras[state.scope] } : nav.home();
+                hover = null;
+                mode = { kind: "browse" };
+                gesture = { kind: "idle" };
+                break;
+            case "orientation":
+                if (state.view !== "tree" || value === state.orientation) return;
+                state.orientation = value;
+                state.camera = { ...nav.home(), zoom: state.camera.zoom };
+                hover = null;
+                break;
+            case "particles":
+                state.particles = !state.particles;
+                break;
+            case "links":
+                state.links = !state.links;
+                break;
+            case "layers":
+                state.layers = value;
+                break;
+            case "auto":
+                state.detail = "auto";
+                state.branches = {};
+                break;
+            case "scrub":
+                if (state.view !== "tree") return;
+                stopDetail();
+                state.branches = {};
+                detail = { kind: "scrubbing", value: App.ReducedMotion() ? Math.round(value) : value };
+                return refresh();
+            case "detail":
+                state.detail = Math.round(value);
+                state.branches = {};
+                break;
+            case "reset":
+                state.camera = { x: 0, y: 0, zoom: 1 };
+                break;
+            case "fit":
+                fit();
+                break;
+            case "wheel":
+                zoom(Math.exp(model.clamp(value.dy * 0.003, -0.28, 0.28)), value.x, value.y);
+                break;
+            case "zoom":
+                zoom(value, frame.mid.x, frame.mid.y);
+                break;
+            case "first":
+                if (!results.length) return;
+                return send("visit", results[0].id);
+            case "visit": {
+                const target = tree.by[value];
+                if (target?.native) return openSession(target);
+                focus(value);
+                break;
+            }
+            case "focus":
+                focus(value);
+                break;
+            case "branch": {
+                const shown = frame.visible[value];
+                if (value === "root") return send("inspector");
+                if (!shown) return;
+                const from = detail.kind === "branch" && detail.id === value ? detail.value : Number(shown.expanded);
+                state.selected = value;
+                state.branches[value] = !shown.expanded;
+                reveal(from, Number(!shown.expanded), value);
+                break;
+            }
+            case "pin":
+                if (state.pins[n.id]) delete state.pins[n.id];
+                else state.pins[n.id] = true;
+                break;
+            case "evidence":
+                mode =
+                    mode.kind === "evidence" && mode.id === value
+                        ? { kind: "browse" }
+                        : { kind: "evidence", id: value };
+                return refresh();
+            case "child":
+                if (!native.canCreate(n)) return;
+                mode = { kind: "child", parent: n.id };
+                edit.SetText("");
+                edit.Focus();
+                return refresh();
+            case "add":
+            case "rename":
+                if (tree.native) return;
+                mode = { kind };
+                edit.SetText(kind === "rename" ? n.name : "");
+                edit.Focus();
+                return refresh();
+            case "cancel":
+                mode = { kind: "browse" };
+                return refresh();
+            case "commit": {
+                if (!["add", "rename", "child"].includes(mode.kind)) return;
+                const title = edit.Text().trim();
+                if (!title || title.length > 48) return warn("Use a name between 1 and 48 characters.");
+                if (mode.kind === "child") return createChild(tree.by[mode.parent], title);
+                let id = n.id;
+                if (mode.kind === "add") {
+                    id = model.add(state, tree, n, title);
+                    if (!id) return warn("No space for another topic here.");
+                } else state.names[n.id] = title;
+                rebuild();
+                if (mode.kind === "add") focus(id);
+                edit.Blur();
+                mode = { kind: "browse" };
+                break;
+            }
+            case "move-session":
+                mode = { kind: "choose-topic" };
+                edit.SetText("");
+                return refresh();
+            case "file": {
+                const destination = tree.by[value];
+                if (tree.native) {
+                    if (state.pins[n.id] || !n.native) return;
+                    if (value === "root" && n.moved) delete state.membership[n.id];
+                    else if (model.canParent(n, destination)) state.membership[n.id] = { parent: value };
+                    else return;
+                    delete state.offsets[n.id];
+                    delete state.clusterOffsets[n.id];
+                    rebuild();
+                    focus(value === "root" ? n.projectKey : value);
+                    break;
+                }
+                if (n.type !== "Session" || !destination || destination.type === "Session" || !destination.parent)
+                    return;
+                if (state.pins[n.id]) return warn("Unpin this session before moving it.");
+                if (n.parent !== value) {
+                    state.membership[n.id] = { parent: value };
+                    delete state.offsets[n.id];
+                    delete state.clusterOffsets[n.id];
+                    rebuild();
+                }
+                focus(n.id);
+                break;
+            }
+            case "open":
+                return openSession(n);
+            default:
+                return;
+        }
+        if (state.view === "tree" && ["auto", "detail", "wheel", "zoom", "reset", "fit"].includes(kind)) {
+            const next = model.depth(state, tree);
+            if (before !== next || detail.kind === "scrubbing") {
+                reveal(detail.kind === "rest" || detail.kind === "branch" ? before : detail.value, next);
+            } else if (detail.kind === "branch" && (kind === "detail" || kind === "auto")) stopDetail();
+        }
+        if (flight.kind === "rest") source.store.save(state);
+        refresh();
+    }
+
+    search.Changed.Connect(() => {
+        mode = { kind: "browse" };
+        refresh();
+    });
+    search.KeyPressed.Connect((key) => {
+        if (key === "Escape") send("escape");
+    });
+    edit.Changed.Connect(() => {
+        if (mode.kind === "choose-topic") refresh();
+    });
+    edit.KeyPressed.Connect((key) => {
+        if (key === "Escape") send("cancel");
+    });
+    ctx.AddCommand({ id: "toggle", title: "Toggle Constellation", bind: "ctrl+alt+m", group: "View", run: toggle });
+    ctx.AddTitlebarItem({
+        id: "map",
+        show: () => ({ label: "Constellation", icon: "branch-out", pressed: open }),
+        run: toggle,
+    });
+    ctx.AddSlot({
+        id: "workspace",
+        at: "window.overlay",
+        render(view, props) {
+            if (!open || !props.width || !props.height) return null;
+            if (!source) activate(defaultSource());
+            const width = props.width,
+                height = props.height;
+            const header = width < 880 ? 56 : 64;
+
+            const side = model.clamp(Math.round(width * 0.24), 285, 350);
+            const panelAmount = inspector ? 1 : 0;
+            const space = width >= 840 && inspector ? side : 0;
+            const query = search.Text().trim().toLowerCase();
+            return view.Memo(
+                "workspace",
+                [width, height, signal.Version(), search.Version(), edit.Version(), view.reducedMotion].join("-"),
+                () => {
+                    results = query
+                        ? tree.list
+                              .filter(
+                                  (n) =>
+                                      (!tree.native || n.parent) &&
+                                      [n.name, n.ref, n.native && n.native.directory].some(
+                                          (v) => v && v.toLowerCase().includes(query)
+                                      )
+                              )
+                              .slice(0, 7)
+                        : [];
+                    frame = map.layout(
+                        state,
+                        tree,
+                        width - space,
+                        height - header - 1,
+                        flight,
+                        !App.ReducedMotion(),
+                        detail
+                    );
+                    frame.loading = source.index?.kind === "loading";
+                    frame.native = tree.native;
+                    frame.skyWidth = state.view === "tree" ? frame.width : width;
+                    frame.shader = shader;
+                    if (state.view === "tree") {
+                        gravity?.stop();
+                        if (frame.motion) frame.flow = flow;
+                    } else frame.gravity = gravity;
+                    const finish = motion.begin(frame, source.key + ":" + state.view);
+                    const result = workspace.render(view, {
+                        width,
+                        height,
+                        header,
+                        inspector,
+                        panelAmount,
+                        side,
+                        searchWidth: Math.min(
+                            265,
+                            Math.max(105, width - (state.view === "tree" || source.key === "native" ? 1080 : 900))
+                        ),
+                        search,
+                        edit,
+                        send,
+                        state,
+                        frame,
+                        hover,
+                        selected: tree.by[state.selected],
+                        tree,
+                        mode,
+                        warning,
+                        results,
+                        query,
+                        source: source.key,
+                        live: native.live(),
+                        canCreate:
+                            inspector && source.index?.kind === "ready" && native.canCreate(tree.by[state.selected]),
+                    });
+                    finish();
+                    return result;
+                }
+            );
+        },
+    });
+});

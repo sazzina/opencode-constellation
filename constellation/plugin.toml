@@ -1,0 +1,7 @@
+id = "constellation"
+name = "Constellation"
+version = "0.1.0"
+contract = "1.22"
+description = "Explore, open and branch your OpenCode conversations."
+entry = "init.js"
+capabilities = ["shaders", "server-write"]

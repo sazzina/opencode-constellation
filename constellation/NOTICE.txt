@@ -1,0 +1,23 @@
+Constellation for OpenCode Desktop
+Copyright (c) 2026 sazzina
+
+Constellation in this distribution uses MITNC-1.0 (LicenseRef-MITNC-1.0).
+Read LICENSE for the complete terms, including the Anthropic exclusion.
+The original template is at https://github.com/the-shop/mitnc
+
+This project began in https://github.com/sazzina/opencode/tree/codex/constellation
+and uses OpenCode's desktop plugin interface. The original OpenCode code
+and any portions covered by its MIT license retain those terms. See
+OpenCode-MIT.txt for the upstream copyright and permission notices.
+
+The following outline sets are distributed under the SIL Open Font License
+1.1. They retain their own notices and terms. The original font names
+identify the sources of the outlines.
+
+press.js    Press Start 2P, The Press Start 2P Project Authors
+            https://github.com/google/fonts/tree/main/ofl/pressstart2p
+            See press-OFL.txt
+
+tech.js     Share Tech Mono, Carrois Type Design, Ralph du Carrois
+            https://github.com/google/fonts/tree/main/ofl/sharetechmono
+            See tech-OFL.txt
