@@ -6,6 +6,7 @@ const map = require("./map");
 const model = require("./model");
 const retro = require("./retro");
 const treeControls = require("./tree-controls");
+const context = require("./context");
 
 const base = palette.space;
 const border = palette.border;
@@ -236,10 +237,9 @@ function controls(c) {
                 ? "Auto-arrange unpinned branches and fit the tree"
                 : "Auto-arrange unpinned clusters and fit the map",
         },
-        [
-            art.symbol("arrange", 18, accent),
-            !compact && retro.text("Auto-arrange", { size: 14, color: ink }),
-        ].filter(Boolean)
+        [art.symbol("arrange", 18, accent), !compact && retro.text("Auto-arrange", { size: 14, color: ink })].filter(
+            Boolean
+        )
     );
     const tools = ui.row(
         { key: "map-tools", pin: { left: 18, bottom: 18 }, gap: 10, align: "center" },
@@ -299,12 +299,9 @@ function controls(c) {
           );
     const showLinks = s.view === "tree" && s.links;
     const hovered = c.tree.by[c.hover];
-    const hint =
-        c.tree.native && s.scope === "root" && c.tree.by.root.children.some((node) => node.sessions > 1)
-            ? "Click a project to explore · Click a chat to open · Shift-click to inspect"
-            : isTree
-              ? "Click to open · Shift-click to inspect"
-              : "Click to open · Scroll to explore · Shift-click to inspect";
+    const hint = isTree
+        ? "Drag a tag to move or reorder · Drag a blue dot to link"
+        : "Drag a tag to move · Drag a blue dot to link · Click it to search";
     const legendLeft = 18 + cameraWidth + 146 + (isTree ? 225 : 0) + 18;
     const legendWidth = c.frame.width - legendLeft - (isTree ? 90 : 288) - (showLinks ? 160 : 0);
     const legend =
@@ -490,21 +487,30 @@ function editor(c) {
 function destinations(c) {
     const native = c.tree.native;
     const query = c.edit.Text().trim().toLowerCase();
-    const targets = c.tree.list.filter(
-        (n) =>
-            n.parent &&
-            n.id !== c.selected.parent &&
-            (native ? model.canParent(c.selected, n) && n.name.toLowerCase().includes(query) : n.type !== "Session")
-    );
+    const targets = c.tree.list.filter((n) => {
+        if (!n.parent || n.id === c.selected.parent) return false;
+        if (!native) return n.type !== "Session";
+        if (!n.native || (c.mode.project && n.projectKey !== c.mode.project)) return false;
+        if (!model.canParent(c.selected, n) && !model.canConnect(c.selected, n)) return false;
+        return !query || n.path.some((id) => id !== "root" && c.tree.by[id].name.toLowerCase().includes(query));
+    });
+    if (native) {
+        const local = (n) => Number(n.projectKey === c.selected.projectKey);
+        targets.sort((a, b) => local(b) - local(a));
+    }
     return ui.col({ w: "full", gap: 7 }, [
         ui.row({ w: "full", align: "center" }, [
-            caption(native ? "SET PARENT" : "MOVE ON MAP"),
+            caption(native ? "LINK ON MAP" : "MOVE ON MAP"),
             space(),
             control("Cancel", () => c.send("cancel"), { px: 7 }, [retro.text("Cancel", { size: 13, color: soft })]),
         ]),
         paragraph(
             native
-                ? "Choose a parent in this project. Map links keep chats independent and their histories separate."
+                ? c.mode.project
+                    ? "Connect to a chat in " + c.tree.by[c.mode.project].name + ". Both chats keep their parents."
+                    : c.selected.native.parentId || c.selected.native.forkId
+                      ? "This chat keeps its original parent. You can connect it to another project."
+                      : "Nest under any branch in this project, or connect to another project without changing parents."
                 : "Only the location on this map changes.",
             14,
             soft,
@@ -515,13 +521,13 @@ function destinations(c) {
                   ui.field({
                       mono: true,
                       key: "parent-filter",
-                      label: "Find parent",
+                      label: "Find a conversation, branch or project",
                       editor: c.edit,
                       w: "full",
-                      placeholder: "Find a conversation",
+                      placeholder: "Chat, branch or project",
                       keys: ["Escape"],
                   }),
-                  ...(c.selected.moved
+                  ...(c.selected.moved && !c.mode.project
                       ? [
                             control("Remove map link", () => c.send("file", "root"), { w: "full", fill: panel }, [
                                 text("Remove map link", 14, ink),
@@ -532,16 +538,126 @@ function destinations(c) {
                   ...(!targets.length ? [text("No matching conversations", 14, soft)] : []),
               ]
             : []),
-        ...(native ? targets.slice(0, 40) : targets).map((n) =>
-            row(
+        ...(native ? targets.slice(0, 40) : targets).map((n) => {
+            const cross = native && model.canConnect(c.selected, n);
+            const connected = cross && c.tree.related(c.selected).includes(n);
+            const action = connected ? "disconnect" : cross ? "connect" : "file";
+            const label = action === "disconnect" ? "Disconnect" : cross ? "Connect" : "Nest under";
+            return row(
                 n.name,
-                n.native ? n.native.directory || "OpenCode" : n.type === "Module" ? null : c.tree.by[n.parent].name,
-                art.symbol(n.icon, 16, n.color),
-                () => c.send("file", n.id),
-                "File under " + n.id
-            )
-        ),
+                native
+                    ? label + " · " + c.tree.by[cross ? n.projectKey : n.parent].name
+                    : n.type === "Module"
+                      ? null
+                      : c.tree.by[n.parent].name,
+                art.symbol(cross ? "network" : n.icon, 16, cross ? palette.mist : n.color),
+                () => c.send(action, n.id),
+                label + " " + n.id
+            );
+        }),
     ]);
+}
+
+function contextEditor(c) {
+    if (c.mode.kind === "context-loading") return caption("LOADING AI CONTEXT…");
+    if (c.mode.kind === "context-saving") return caption("SAVING AI CONTEXT…");
+    const n = c.selected;
+    const config = c.mode.config;
+    const project = c.tree.by[c.mode.project];
+    const scope = config.projects[project.id] ?? "off";
+    const hidden = config.hidden[n.id];
+    const view = n.native && context.neighborhood(c.tree, n, config);
+    const w = c.side - 2 * pad;
+    const width = Math.floor((w - 12) / 3);
+    const count = c.edit.Text().trim().length;
+    return ui.col(
+        { w, gap: 11 },
+        [
+            caption("AI CONTEXT  /  " + (c.live ? "LOCAL" : "SAMPLE")),
+            text("Project: " + project.name, 15, ink, w),
+            ui.row(
+                { w, gap: 6 },
+                context.scopes.map((value, i) => {
+                    const title = ["Off", "Project", "Linked"][i];
+                    const active = value === scope;
+                    return control(
+                        "AI context: " + title,
+                        () => c.send("context-scope", value),
+                        { w: width, border: active ? accent : rail, fill: active ? palette.panel : panel },
+                        [text(title, 14, active ? accent : soft)]
+                    );
+                })
+            ),
+            paragraph(
+                scope === "off"
+                    ? "Sharing is off for this project. Saved notes stay local."
+                    : "The model receives related chat titles, run status and saved notes. Transcripts stay private." +
+                          (scope === "linked"
+                              ? " Direct links work when both projects choose Linked."
+                              : " Other projects are excluded."),
+                14,
+                soft,
+                w
+            ),
+            n.native &&
+                control(
+                    hidden ? "Include this chat in AI context" : "Hide this chat from AI context",
+                    () => c.send("context-hide"),
+                    { w, border: hidden ? accent : rail, fill: panel },
+                    [
+                        text(
+                            hidden ? "Hidden · Include this chat" : "Hide this chat from AI context",
+                            14,
+                            hidden ? accent : ink
+                        ),
+                    ]
+                ),
+            ui.row({ w, align: "center" }, [
+                caption(n.native ? "CHAT NOTE" : "PROJECT NOTE"),
+                space(),
+                text(count + "/" + context.limit, 12, count > context.limit ? accent : soft),
+            ]),
+            ui.field({
+                key: "context-note",
+                label: "Goal, decision or finding",
+                editor: c.edit,
+                w,
+                h: 92,
+                multiline: true,
+                placeholder: "Goal, decision or finding",
+                keys: ["Escape"],
+                onSubmit: () => c.send("context-save"),
+            }),
+            ui.row({ w, gap: 8 }, [
+                control("Save AI context", () => c.send("context-save"), { w: 96, fill: palette.blue }, [
+                    text("Save", 14, ink),
+                ]),
+                control("Cancel", () => c.send("cancel"), { px: 12 }, [text("Cancel", 14, soft)]),
+            ]),
+            !c.live && paragraph("Sample only. These changes never reach a model.", 13, accent, w),
+            n.native && hidden && paragraph("This chat neither receives nor shares map context.", 14, soft, w),
+            !n.native &&
+                scope !== "off" &&
+                paragraph("This note applies to every included chat in this project.", 14, soft, w),
+            view && caption("RELATED CHATS AFTER SAVE"),
+            view &&
+                !view.ancestors.length &&
+                !view.children.length &&
+                !view.siblings.length &&
+                !view.connections.length &&
+                text("No shared relatives", 14, soft, w),
+            ...(view
+                ? ["ancestors", "children", "siblings", "connections"].flatMap((group) => {
+                      const items = view[group];
+                      if (!items.length) return [];
+                      return [
+                          text(group.toUpperCase() + " · " + items.length, 12, soft, w),
+                          ...items.slice(0, 3).map((item) => text(item.name, 14, ink, w)),
+                      ];
+                  })
+                : []),
+        ].filter(Boolean)
+    );
 }
 
 function inspector(c) {
@@ -555,7 +671,13 @@ function inspector(c) {
     const actionWidth = n.parent ? Math.floor((available - 7) / 2) : available;
     const links = c.tree.related(n);
     const inProject = n.native && n.parent === n.projectKey;
+    const linkAction = !n.native
+        ? "Move to topic"
+        : n.native.parentId || n.native.forkId
+          ? "Connect across projects"
+          : "Set parent on map";
     const editing = ["rename", "add", "child"].includes(c.mode.kind);
+    const sharing = c.mode.kind.startsWith("context") && c.mode.id === n.id;
     const send = c.send;
     const type = n.local
         ? "Local topic"
@@ -626,6 +748,15 @@ function inspector(c) {
                 text(c.mode.kind === "creating" ? "Creating…" : "New child", 15, ink),
             ]),
         editing && editor(c),
+        c.tree.native &&
+            c.local &&
+            n.parent &&
+            !editing &&
+            control("AI context", () => send("context"), { w: inner, h: 34, border: rail }, [
+                art.symbol("network", 16, palette.ice),
+                text("AI context", 15, ink),
+                art.symbol("chevron-right", 14, soft),
+            ]),
         n.native &&
             n.parent !== "root" &&
             ui.col({ w: "full", gap: 6 }, [
@@ -645,10 +776,34 @@ function inspector(c) {
             ]),
         session &&
             !pinned &&
-            (!n.native || n.moved || c.tree.list.some((parent) => model.canParent(n, parent))) &&
-            control(n.native ? "Set parent" : "Move to topic", () => send("move-session"), { w: inner, border: rail }, [
+            (!n.native ||
+                n.moved ||
+                c.tree.list.some((parent) => model.canParent(n, parent) || model.canConnect(n, parent))) &&
+            control(linkAction, () => send("move-session"), { w: inner, border: rail }, [
                 art.symbol("branch", 16, soft),
-                text(n.native ? "Set parent on map" : "Move to topic", 14, ink),
+                text(linkAction, 14, ink),
+            ]),
+        n.native &&
+            links.length > 0 &&
+            ui.col({ w: "full", gap: 3 }, [
+                group("CONNECTIONS", links.length),
+                ...links.map((other) =>
+                    ui.col({ w: "full", gap: 2 }, [
+                        row(
+                            other.name,
+                            c.tree.by[other.projectKey].name,
+                            art.symbol("network", 16, palette.mist),
+                            () => send("visit", other.id),
+                            "Open connected chat " + other.id
+                        ),
+                        control(
+                            "Disconnect " + other.id,
+                            () => send("disconnect", other.id),
+                            { w: "full", h: 28, fill: panel },
+                            [text("Remove connection", 13, soft)]
+                        ),
+                    ])
+                ),
             ]),
         divider("full"),
         children(c, n),
@@ -673,8 +828,9 @@ function inspector(c) {
                 ]),
                 paragraph("Sample conversation and reference.", 13, soft, inner),
             ]),
-        links.length > 0 && divider("full"),
-        links.length > 0 &&
+        !n.native && links.length > 0 && divider("full"),
+        !n.native &&
+            links.length > 0 &&
             ui.col({ w: "full", gap: 2 }, [
                 group("RELATED TOPICS", links.length),
                 ...links.map((link) => relation(c, link)),
@@ -706,7 +862,11 @@ function inspector(c) {
             ]),
             ui.col(
                 {
-                    key: "info-" + n.id + "-" + (c.mode.kind === "choose-topic" ? "choose" : "read"),
+                    key:
+                        "info-" +
+                        n.id +
+                        "-" +
+                        (sharing ? "context" : c.mode.kind === "choose-topic" ? "choose" : "read"),
                     w,
                     grow: 1,
                     minH: 0,
@@ -715,7 +875,11 @@ function inspector(c) {
                     gap: 18,
                     pb: 24,
                 },
-                c.mode.kind === "choose-topic" ? [header, destinations(c)] : content
+                sharing
+                    ? [header, contextEditor(c)]
+                    : c.mode.kind === "choose-topic"
+                      ? [header, destinations(c)]
+                      : content
             ),
         ]
     );
@@ -859,8 +1023,24 @@ function render(view, c) {
                     { w: c.width, h: f.height, clip: true },
                     [
                         map.render(view, f, c.state, c.selected, c.hover, c.send),
-                        breadcrumb(c),
+                        !f.drop?.project && breadcrumb(c),
                         ...controls(c),
+                        c.undo.kind === "drop" &&
+                            !f.drop &&
+                            ui.box({ pin: { right: c.width - f.width + 16, top: 12 } }, [
+                                control(
+                                    "Undo drop",
+                                    () => c.send("undo"),
+                                    {
+                                        w: 108,
+                                        h: 34,
+                                        fill: panel,
+                                        border: accent,
+                                        help: "Undo move: " + c.undo.name,
+                                    },
+                                    [art.symbol("arrow-left", 16, accent), text("Undo drop", 14, ink)]
+                                ),
+                            ]),
                         c.panelAmount > 0 &&
                             view.Memo(
                                 "inspector",
@@ -871,6 +1051,10 @@ function render(view, c) {
                                     c.selected.id,
                                     c.mode.kind,
                                     c.mode.id,
+                                    c.mode.project,
+                                    c.mode.config?.projects[c.mode.project],
+                                    c.mode.config?.hidden[c.selected.id],
+                                    c.local,
                                     c.edit.Version(),
                                     c.state.view,
                                     c.canCreate,

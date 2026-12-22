@@ -15,7 +15,7 @@ Ever remember which project a conversation belonged to but forget what you calle
   <img src="docs/clusters.gif" width="100%" alt="Zooming into the Nebula project reveals four conversations about stars, navigation, motion and interface design, each with smaller child conversations.">
 </picture>
 
-**Clusters** shows projects as clouds of stars. Use **Layers** to see up to four generations at once. Zoom into a branch to keep exploring. Both demos use [fictional conversations](examples/conversations.json).
+**Clusters** shows projects as clouds of stars. Projects and conversations with more descendants glow brighter and have more surrounding stars, even when deeper layers are hidden. Use **Layers** to see up to four generations at once. Zoom into a branch to keep exploring. Both demos use [fictional conversations](examples/conversations.json).
 
 ## Install
 
@@ -26,7 +26,7 @@ You need [OpenCode Desktop](https://opencode.ai/download) with GUI plugin suppor
 3. Reopen OpenCode Desktop, review the [two permissions](#permissions-and-privacy), then choose **Enable**.
 4. Click the **Constellation** title bar button or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd>.
 
-The final path should end in `plugins/constellation/plugin.toml`. The desktop loads this folder directly. No build, package manager, or config edit is required.
+The final path should end in `plugins/constellation/plugin.toml`. The desktop loads the map and the local OpenCode V2 server loads `server.js` from the same folder. No build, package manager, or config edit is required. AI context starts off.
 
 <details>
 <summary><b>Install from a terminal instead</b></summary>
@@ -93,10 +93,31 @@ Drag the card to move it. Click empty space on it to open the full map. The swit
 | See where it came from | Shift-click or right-click a conversation to inspect its project, parent and children. |
 | Follow one branch | Choose **Focus** in the inspector. Use the back arrow or **Esc** to step out. |
 | Work on a subtask | Inspect a writable session, choose **New child**, then **Create and open**. |
-| Organize existing chats | Use **Set parent on map** on an independent conversation in the same project. |
+| Nest a chat | Drag the circle on the left of its tag onto a conversation in any branch of the same project. The tag stays put while you drag. Release when the parent lights up gold. |
+| Reach a hidden branch | Click the circle or choose **Set parent on map** in the inspector. Search by conversation, branch or project. |
+| Connect across projects | Drag the circle onto a chat in another project. Dropping onto a project with several chats lets you choose one. **Clusters** shows a faint strand of mist between the chats. **Tree** shows a dashed blue line. Both keep their parents. |
+| Follow or remove a connection | Inspect either chat. Under **Connections**, click the other chat to open it or choose **Remove connection**. |
+| Remove a map link | Drag the circle onto its project or the **Return to project** area at the top. The inspector offers **Remove map link**. |
+| Reorder siblings | In either **Tree** orientation, drop the tag on a line between siblings. Both views use the saved order. |
+| Move a conversation | Drag the tag itself. It follows the pointer and keeps its parent and connections. Clusters and Tree save positions separately. |
+| Cancel or undo | Release the circle over empty space or press **Esc** while dragging. **Undo drop** reverses the last move, reorder, link or removal. |
 | Find recent activity | Choose **Refresh sessions** to reload unarchived conversations from the active server. |
 
-A **child** starts with fresh context. OpenCode can report its result back to the parent. A **fork** starts from a copy and runs independently. A **map link** only changes the layout. It never shares history or sends a message.
+A **child** starts with fresh context. OpenCode can report its result back to the parent. A **fork** starts from a copy and runs independently. Both stay under their original parents. A **map link** never changes server lineage, shares history, sends a message or triggers a reply. If AI context is enabled, the next model request uses the saved relationships. Invalid drops show a red warning. Unpin a conversation before moving it. **Auto-arrange** preserves links and sibling order.
+
+## AI context
+
+Right-click a project or conversation and choose **AI context**. Pick a sharing level for the whole project, then choose **Save**:
+
+- **Off** (default): keep notes local and omit the map from model requests.
+- **Project**: share the project and current chat, their notes, and nearby chat titles, run status and notes. The AI sees ancestors, direct children and siblings with a common conversation parent. Independent roots stay separate.
+- **Linked**: also share directly connected chats when both projects choose Linked. A connection gives no access to the other project’s remaining tree or project note.
+
+Use a **project note** for the overall goal. Use a **chat note** for a decision or finding, such as “All joint angles use radians.” Each holds up to 600 characters. Clear a note and save to remove it. **Hide this chat from AI context** excludes it in both directions and stops the ancestor path there.
+
+The server uses the requesting chat even with the map closed. It includes up to three entries per group and short note excerpts. The AI can call `constellation_context` for full notes and more entries, eight at a time. The lookup stores a receipt and supplies the details to the next model request only. The plugin never reads other chats’ messages to generate notes.
+
+AI context works with the local OpenCode V2 server and the stable Desktop profile on the same machine. A GUI-only preview does not load the server hook. Sample settings are isolated. The selected model provider receives shared data, including in other clients of that server. Turning sharing off stops future injection; it cannot retract prior requests or remove information already quoted in replies.
 
 ## Permissions and privacy
 
@@ -107,15 +128,15 @@ A **child** starts with fresh context. OpenCode can report its result back to th
 
 Opening the map reads project and session metadata from your active OpenCode server, which may be remote. Opening a conversation lets OpenCode load the transcript. Constellation has no analytics or separate backend.
 
-Layout files stay in the desktop’s plugin data directory. They can include server and session identifiers, working directory paths, pins and local links. Child drafts stay in window memory. Avoid posting screenshots of private projects in public issues.
+Layout files stay in the desktop’s plugin data directory. They can include server and session identifiers, working directory paths, pins and local links. The server plugin reads the local `native-v3.json` layout and `context-v1.json` sharing choices and notes. Child drafts stay in window memory. Avoid posting screenshots of private projects in public issues.
 
 ## Updates and troubleshooting
 
 - **Update** by quitting OpenCode and replacing the installed `constellation` folder with the latest one. Review any new approval prompt.
-- **Disable** the plugin in **Settings → Extensions → Plugins**. To uninstall, quit OpenCode and remove only the installed `constellation` folder. Conversations remain on the server.
+- **Disable** AI context by saving **Off** in each enabled project. The desktop extension switch controls the GUI. To uninstall both parts, quit OpenCode and remove only the installed `constellation` folder. Conversations remain on the server.
 - **Missing button?** Check that `plugin.toml` sits directly inside the plugin folder, restart the desktop and look for **Toggle Constellation** in the command palette.
 - **Missing sessions?** Check the selected server and use **Refresh sessions**. A failed refresh may show only the sessions already known to the desktop. Saving a partial map or switching servers can drop local pins and links for absent sessions.
-- **Prefer less movement?** Pause the star field with the map controls. The plugin also respects reduced motion.
+- **Prefer less movement?** Stars orbit in every visible cluster. Pause them all with the map controls. The plugin also respects reduced motion.
 
 ## Contribute
 

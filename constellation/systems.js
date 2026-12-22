@@ -18,37 +18,38 @@ function inView(p, frame) {
     return p.x > -2 * p.r && p.y > -2 * p.r && p.x < frame.width + 2 * p.r && p.y < frame.height + 2 * p.r;
 }
 
+// The shader's outer edge is 1.75 times its largest radius multiplier (1.17).
+function cloudBounds(points, frame) {
+    const left = Math.max(0, Math.floor(Math.min(...points.map((p) => p.x - 2.1 * p.r))));
+    const top = Math.max(0, Math.floor(Math.min(...points.map((p) => p.y - 2.1 * p.r))));
+    const right = Math.min(frame.width, Math.ceil(Math.max(...points.map((p) => p.x + 2.1 * p.r))));
+    const bottom = Math.min(frame.height, Math.ceil(Math.max(...points.map((p) => p.y + 2.1 * p.r))));
+    return { pin: { left, top }, w: right - left, h: bottom - top };
+}
+
 function clouds(frame, background, hover, particles) {
-    // Eight header floats + seven per cluster fit a single 64-float block.
-    const points = frame.points
-        .filter((p) => inView(p, frame))
-        .sort((a, b) => b.opacity - a.opacity)
-        .slice(0, 8);
-    const uniforms = [
-        frame.skyWidth,
-        frame.height,
-        points.length,
-        frame.eye.x,
-        points.findIndex((p) => p.node.id === hover),
-        frame.eye.y,
-        0, // Filled with the simulation time, including when paused.
-        frame.depth,
-    ];
-    for (const p of points) {
-        p.shaderFlare = true;
-        uniforms.push(p.x, p.y, p.r, parseInt(p.node.color.slice(1), 16), p.opacity, p.starOpacity, p.seed);
-    }
-    return ui.shader(
-        {
-            key: "nebula",
-            w: frame.skyWidth,
-            h: frame.height,
-            shader: frame.shader,
-            uniforms,
-            ...frame.gravity.bind(points, uniforms, frame.motion && particles),
-        },
-        [background]
-    );
+    const visible = frame.points.filter((p) => inView(p, frame));
+    const batches = frame.gravity.bind(visible, frame.eye, frame.motion && particles);
+    const sky = { pin: { left: 0, top: 0 }, w: frame.skyWidth, h: frame.height };
+    const layers = batches.map((batch, index) => {
+        // Paint the sky once. Later passes cover only their clouds' bounding box.
+        const bounds = index ? cloudBounds(batch.points, frame) : sky;
+        const hot = batch.points.findIndex((p) => p.node.id === hover);
+        const count = batch.points.length;
+        const uniforms = [bounds.w, bounds.h, index ? -count : count, 0, hot, 0, 0, frame.depth];
+        for (const p of batch.points) {
+            p.shaderFlare = true;
+            const packed = p.seed * 256 + Math.round(p.strength * 255);
+            const x = p.x - bounds.pin.left;
+            const y = p.y - bounds.pin.top;
+            uniforms.push(x, y, p.r, parseInt(p.node.color.slice(1), 16), p.opacity, p.starOpacity, packed);
+        }
+        return ui.shader(
+            { key: "nebula-" + index, ...bounds, shader: frame.shader, ...batch.shader(uniforms) },
+            [index ? ui.box({ w: bounds.w, h: bounds.h, fill: "#FFFFFF00" }) : background]
+        );
+    });
+    return ui.box(sky, layers);
 }
 
 function secondary(layers, shapes, x, y, r, c, strength) {
@@ -58,6 +59,22 @@ function secondary(layers, shapes, x, y, r, c, strength) {
     }
     const alpha = Math.round(92 + strength * 163).toString(16);
     shapes.push({ kind: "circle", center: [x, y], radius: r * 0.66, fill: palette.white + alpha });
+}
+
+// Small nested stars and the shader-free fallback use a stationary field.
+function dust(shapes, p, radius, count) {
+    let seed = p.seed * 1853 + 41;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < count; i++) {
+        const angle = random() * 2 * Math.PI;
+        const distance = radius * (0.15 + 0.85 * random() ** 1.6);
+        shapes.push({
+            kind: "circle",
+            center: [p.x + distance * Math.cos(angle), p.y + distance * Math.sin(angle)],
+            radius: 0.45 + 0.7 * random() ** 2,
+            fill: palette.frost + (random() > 0.65 ? "BD" : "72"),
+        });
+    }
 }
 
 // Reserve primary labels before placing previews. Hover changes the ink and
@@ -76,8 +93,9 @@ function plate(box, color, hot, minor) {
     );
 }
 
-function caption(p, frame, pinned, hot, occupied) {
+function caption(p, frame, state, hot, occupied) {
     const { node, x, y, r } = p;
+    const pinned = state.pins[node.id];
     const session = node.type === "Session";
     const branch = node.children.length > 0;
     const compact = p.dense || frame.width < 900;
@@ -93,14 +111,22 @@ function caption(p, frame, pinned, hot, occupied) {
     const w = Math.min(limit, Math.max(102, textWidth + pad + 3, branch ? retro.width(summary, 14) + 16 : 0));
     const wrap = textWidth > w - pad;
     const h = (compact ? 31 : 36) + (wrap ? size + 3 : 0) + (branch ? 16 : 0);
-    const box = {
+    const box = p.dragLabel ?? {
         x: Math.round(Math.max(5, Math.min(frame.width - w - 5, x - w / 2))),
         y: Math.round(y + Math.min(r * (branch ? 0.9 : 0.67), frame.height * 0.18) + 8),
         w,
         h,
     };
-    if (occupied.some((o) => overlaps(o, box))) {
-        box.y = Math.round(y - Math.min(r, frame.height * 0.18) - h - 9);
+    if (!p.dragLabel && occupied.some((o) => overlaps(o, box))) {
+        // A manually placed chat can land on another tag. Try just below
+        // that tag before switching to the opposite side of the star.
+        if (state.clusterOffsets[node.id]) {
+            const hits = occupied.filter((o) => overlaps(o, box));
+            box.y = Math.max(...hits.map((o) => o.y + o.h + 5));
+        }
+        if (box.y + h > frame.height || occupied.some((o) => overlaps(o, box))) {
+            box.y = Math.round(y - Math.min(r, frame.height * 0.18) - h - 9);
+        }
         if (box.y < 46 || occupied.some((o) => overlaps(o, box))) return;
     }
     occupied.push(box);
@@ -145,11 +171,11 @@ function caption(p, frame, pinned, hot, occupied) {
     );
 }
 
-function preview(frame, s, p, hot, occupied) {
-    const link = !!s.node.native;
-    const side = s.x >= p.x ? 1 : -1;
+function satelliteLabel(frame, s, p, occupied, pad) {
+    if (s.dragLabel) return s.dragLabel;
+    // Keep the label on its original side when a star crosses its parent.
+    const side = s.layer === 2 ? s.side : s.x >= p.x ? 1 : -1;
     const above = s.above ? -1 : 1;
-    const pad = link ? 32 : 14;
     const width = retro.width(s.node.name, 8, { tag: true }) + pad;
     const h = 23;
     const gap = Math.max(11, s.r + 6);
@@ -177,29 +203,7 @@ function preview(frame, s, p, hot, occupied) {
                 occupied.some((o) => overlaps(o, box))
             )
                 continue;
-            s.label = box;
-            occupied.push(box);
-            return ui.row(
-                {
-                    key: "child-" + s.node.id,
-                    pin: { left: box.x, top: box.y },
-                    w,
-                    h,
-                    gap: 5,
-                    center: true,
-                    opacity: p.labelOpacity,
-                },
-                [
-                    plate(box, p.node.color, hot, true),
-                    frame.write("child-" + s.node.id, s.node.name, {
-                        size: 8,
-                        tag: true,
-                        color: hot ? palette.gold : s.layer === 2 ? palette.ink : palette.soft,
-                        maxW: w - pad,
-                    }),
-                    link && art.symbol("arrow-up-right", 12, hot ? palette.gold : palette.soft),
-                ].filter(Boolean)
-            );
+            return box;
         }
         if (width <= limits[limits.length - 1]) break;
     }
@@ -211,55 +215,82 @@ function render(frame, state, hover) {
         labels = [],
         occupied = [],
         nested = [];
-    const points = frame.points.filter((p) => inView(p, frame));
+    const points = frame.points.filter((p) => p.dragLabel || inView(p, frame));
+    let dragged;
     // Reserve all visible stars first. A visible star must still open its
     // own conversation when its caption doesn't fit.
     for (const p of points) {
         if (p.labelOpacity < 0.01) continue;
         occupied.push({ x: p.x - 12, y: p.y - 12, w: 24, h: 24 });
         for (const s of p.satellites) {
-            if (s.x < 0 || s.x > frame.width || s.y < 0 || s.y > frame.height) continue;
+            if (!s.dragLabel && (s.x < 0 || s.x > frame.width || s.y < 0 || s.y > frame.height)) continue;
             occupied.push({ x: s.x - 5, y: s.y - 5, w: 10, h: 10 });
             if (p.labelOpacity > 0.85) nested.push({ p, s });
         }
     }
     for (const p of points) {
         if (p.labelOpacity < 0.01) continue;
-        const tag = caption(
-            p,
-            frame,
-            state.pins[p.node.id],
-            hover === p.node.id || state.selected === p.node.id,
-            occupied
-        );
-        if (tag) labels.push(tag);
+        const tag = caption(p, frame, state, hover === p.node.id || state.selected === p.node.id, occupied);
+        if (p.dragLabel) dragged = tag;
+        else if (tag) labels.push(tag);
     }
     // Keep primary plates stable. Give the next generation first choice
     // of space, then fit quieter labels next to the smaller stars.
     nested.sort((a, b) => a.s.layer - b.s.layer);
     for (const { p, s } of nested) {
-        const hot = hover === s.node.id || state.selected === s.node.id;
+        const hot = !!s.dragLabel || hover === s.node.id || state.selected === s.node.id;
         if (!hot && (labels.length >= 38 || (s.layer > 2 && p.r < 68 && state.layers === "auto"))) continue;
-        const tag = preview(frame, s, p, hot, occupied);
-        if (tag) labels.push(tag);
+        const pad = s.node.native ? 32 : 14;
+        const box = satelliteLabel(frame, s, p, occupied, pad);
+        if (!box) continue;
+        s.label = box;
+        occupied.push(box);
+        const tag = ui.row(
+            {
+                key: "child-" + s.node.id,
+                pin: { left: box.x, top: box.y },
+                w: box.w,
+                h: box.h,
+                gap: 5,
+                center: true,
+                opacity: p.labelOpacity,
+            },
+            [
+                plate(box, p.node.color, hot, true),
+                frame.write("child-" + s.node.id, s.node.name, {
+                    size: 8,
+                    tag: true,
+                    color: hot ? palette.gold : s.layer === 2 ? palette.ink : palette.soft,
+                    maxW: box.w - pad,
+                }),
+                s.node.native && art.symbol("arrow-up-right", 12, hot ? palette.gold : palette.soft),
+            ].filter(Boolean)
+        );
+        if (s.dragLabel) dragged = tag;
+        else labels.push(tag);
     }
+    if (dragged) labels.push(dragged);
     for (const p of points) {
         const { x, y, r, node } = p;
         const c = node.color;
         const shapes = [],
             glows = [];
         if (!p.shaderFlare) {
-            glows.push(halo(x, y, r * 1.18, c, "71"));
-            secondary(glows, shapes, x, y, Math.max(3, r * 0.061), c, 0.64 + (p.seed % 4) * 0.12);
+            const power = 0.55 + p.strength;
+            glows.push(halo(x, y, r * 1.18, c, Math.round(108 * power).toString(16)));
+            dust(shapes, p, r * 1.16, Math.round(16 + p.strength * 104));
+            secondary(glows, shapes, x, y, Math.max(3, r * 0.061) * power, c, Math.min(1, power));
         }
         for (const s of p.satellites) {
             const hot = s.node.id === hover || s.node.id === state.selected;
             const color = hot ? palette.gold : c;
             if (s.node.children.length) {
-                glows.push(halo(s.x, s.y, Math.max(18, s.span * 1.42), color, "83"));
+                const radius = Math.max(18, s.span * 1.42);
+                glows.push(halo(s.x, s.y, radius, color, Math.round(90 + 100 * s.strength).toString(16)));
+                dust(shapes, s, radius, Math.round(20 * s.strength));
                 shapes.push({ kind: "circle", center: [s.x, s.y], radius: s.r * 1.45, fill: color + "60" });
             }
-            if (s.layer === 2 || hot)
+            if (s.layer === 2 || hot || s.node.children.length)
                 secondary(
                     glows,
                     shapes,
@@ -267,7 +298,7 @@ function render(frame, state, hover) {
                     s.y,
                     s.r * (s.node.children.length ? 1.32 : 1),
                     color,
-                    hot ? 1 : s.strength
+                    hot ? 1 : Math.min(1, 0.5 + s.strength)
                 );
             else {
                 shapes.push(

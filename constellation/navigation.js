@@ -26,6 +26,13 @@ function seed(node) {
     return value + 10;
 }
 
+// Use the whole branch, including hidden generations. The curve keeps small
+// differences visible without letting a large project wash out its neighbors.
+function richness(node) {
+    const count = node.sessions - Number(node.type === "Session");
+    return 1 - 1 / Math.sqrt(1 + count / 2);
+}
+
 // Satellites use the same arrangement as the full-size field they expand into.
 function slot(parent, i) {
     const count = parent.children.length;
@@ -54,7 +61,7 @@ function slot(parent, i) {
 // Nested stars have a real session and a hit target at every visible scale.
 // Their cloud radius shrinks faster than their luminous core, keeping small
 // branches legible and the next zoom anchored on its actual star.
-function embedded(node, parent, i) {
+function embedded(node, parent, i, state, scale) {
     const count = parent.node.children.length;
     let [u, v] = count === 1 ? [0.77, 0.235] : count === 2 ? (i ? [0.755, 0.59] : [0.25, 0.32]) : slot(parent.node, i);
     if (parent.embedded && count <= 2) {
@@ -74,9 +81,10 @@ function embedded(node, parent, i) {
         v -= 0.14;
     }
     const id = seed(node);
-    const strength = ((id * 71) % 97) / 97;
+    const strength = richness(node);
     const span = parent.span;
     const layer = parent.layer + 1;
+    const delta = state.starOffsets?.[node.id];
     return {
         node,
         seed: id,
@@ -84,15 +92,15 @@ function embedded(node, parent, i) {
         embedded: true,
         above: v < 0.5,
         side: u < 0.5 ? -1 : 1,
-        x: parent.x + (u - 0.5) * span * 2.65,
-        y: parent.y + (v - 0.5) * span * 2.05,
+        x: parent.x + (u - 0.5) * span * 2.65 + (delta?.x ?? 0) * scale,
+        y: parent.y + (v - 0.5) * span * 2.05 + (delta?.y ?? 0) * scale,
         span: span * (count < 3 ? 0.47 : count < 6 ? 0.37 : 0.27),
-        r: Math.max(2.05, (3.5 + 2.6 * strength ** 2) * Math.min(1.5, Math.sqrt(span / 104))),
+        r: Math.max(2.05, (3.7 + 3.5 * strength) * Math.min(1.5, Math.sqrt(span / 104))),
         strength,
     };
 }
 
-function satellites(point, layers) {
+function satellites(point, layers, state, scale) {
     const stars = [];
     // Breadth first, so a deep first branch doesn't crowd out its siblings.
     for (let i = -1; i < stars.length && stars.length < 64; i++) {
@@ -101,10 +109,11 @@ function satellites(point, layers) {
         if (parent.span < 11) continue;
         const count = Math.min(parent.node.children.length, 16, 64 - stars.length);
         for (let j = 0; j < count; j++) {
-            const star = embedded(parent.node.children[j], parent, j);
+            const star = embedded(parent.node.children[j], parent, j, state, scale);
             if (
-                Math.hypot(star.x - point.x, star.y - point.y) < 14 ||
-                stars.some((p) => Math.abs(star.x - p.x) < 10 && Math.abs(star.y - p.y) < 10)
+                !state.starOffsets?.[star.node.id] &&
+                (Math.hypot(star.x - point.x, star.y - point.y) < 14 ||
+                    stars.some((p) => Math.abs(star.x - p.x) < 10 && Math.abs(star.y - p.y) < 10))
             )
                 continue;
             stars.push(star);
@@ -145,6 +154,7 @@ function galaxy(state, tree, width, height, scope, camera, layers) {
             layer: 1,
             node,
             dense,
+            strength: richness(node),
             seed: scope === "root" ? i + 1 : seed(node),
             opacity: 1,
             labelOpacity: 1,
@@ -155,7 +165,7 @@ function galaxy(state, tree, width, height, scope, camera, layers) {
             point.y > -2 * point.r &&
             point.x < width + 2 * point.r &&
             point.y < height + 2 * point.r
-                ? satellites(point, layers)
+                ? satellites(point, layers, state, scale)
                 : [];
         points.push(point);
         visible[node.id] = point;
@@ -179,7 +189,7 @@ function clusters(state, tree, width, height, flight, layers) {
     const start = { x: chosen.x, y: chosen.y };
     const center = { x: mix(start.x, inner.mid.x, amount), y: mix(start.y, inner.mid.y, amount) };
     const mag = Math.pow(Math.max(2, Math.min(7, width / (chosen.r * 2.18))), amount);
-    const origins = inner.points.map((p, i) => embedded(p.node, chosen, i));
+    const origins = inner.points.map((p, i) => embedded(p.node, chosen, i, state, outer.scale));
     function project(p) {
         p.x = center.x + (p.x - start.x) * mag;
         p.y = center.y + (p.y - start.y) * mag;
@@ -218,11 +228,17 @@ function clusters(state, tree, width, height, flight, layers) {
 }
 
 function bridges(state, tree, frame) {
-    if (!state.links) return [];
+    if (!tree.links.length || (!tree.native && !state.links)) return [];
     const grouped = [];
+    const stars = new Map();
+    if (state.view === "clusters") {
+        for (const p of frame.points) {
+            for (const star of p.satellites) stars.set(star.node.id, star);
+        }
+    }
     function resolve(n) {
         for (let i = n.path.length - 1; i > 0; i--) {
-            const p = frame.visible[n.path[i]];
+            const p = frame.visible[n.path[i]] ?? stars.get(n.path[i]);
             if (p && (p.opacity ?? 1) >= 0.5) return p;
         }
         return null;
@@ -232,6 +248,7 @@ function bridges(state, tree, frame) {
             b = resolve(link.to);
         if (a === b) continue;
         if (!a || !b) {
+            if (tree.native) continue;
             // A destination outside this tree gets a short annotation at its
             // visible endpoint. Opening it shows the same evidence as the strand.
             const visible = a || b;

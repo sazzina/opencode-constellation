@@ -1,11 +1,12 @@
 // One softened gravity well per topic, with particles in local 3D coordinates.
-// Only the eight visible clouds need storage. The shader reads two samples per
-// spatial cell, so its cost doesn't grow with the number of simulated grains.
+// One shader block holds eight clouds (8 header floats + 7 per cloud).
+// Each block has its own particle texture, all driven by the same clock.
+const batchSize = 8;
 const side = 36;
 // One extra column holds the bulk displacement of each cloud. The gas
 // and individual stars therefore respond to the same drag impulse.
 const width = side * 2 + 1;
-const height = side * 8;
+const height = side * batchSize;
 const softening = 0.029;
 
 function cloud(p) {
@@ -17,7 +18,8 @@ function cloud(p) {
 
     const mass = 0.021 + 0.004 * Math.min(8, p.node.sessions);
     const grains = [];
-    for (let i = 0; i < 112; i++) {
+    const count = 32 + Math.round(168 * p.strength);
+    for (let i = 0; i < count; i++) {
         const r = 0.12 + 1.17 * random() ** 1.27;
         const a = random() * 2 * Math.PI;
         const z = 2 * random() - 1;
@@ -39,7 +41,7 @@ function cloud(p) {
             light: 0.16 + 0.84 * random() ** 3,
         });
     }
-    return { id: p.node.id, seed: p.seed, mass, grains, dx: 0, dy: 0, vx: 0, vy: 0 };
+    return { id: p.node.id, seed: p.seed, strength: p.strength, mass, grains, dx: 0, dy: 0, vx: 0, vy: 0 };
 }
 
 function advance(c, dt) {
@@ -92,8 +94,7 @@ function project(c, k, pixels, eyeX, eyeY) {
 function create(ctx) {
     const shaders = ctx.GetService("Shaders");
     const images = ctx.GetService("Images");
-    const uniformId = shaders.Uniforms(new Array(64).fill(0));
-    const image = images.CreateSurface(width, height);
+    const batches = [];
     const pixels = new Uint8Array(width * height * 4);
     const eye = { x: 0, y: 0, vx: 0, vy: 0 };
     let scene = { kind: "idle" };
@@ -107,19 +108,30 @@ function create(ctx) {
         pointer.y = y * 0.86;
     }
 
-    function stop() {
+    function pause() {
         if (scene.kind === "playing") task.cancel(scene.handle);
         scene = { kind: "idle" };
     }
 
+    function stop() {
+        pause();
+        resize(0);
+        clouds = [];
+    }
+
     function upload() {
-        pixels.fill(0);
-        for (let k = 0; k < clouds.length; k++) project(clouds[k], k, pixels, eye.x, eye.y);
-        if (image) images.UpdateRgba(image, pixels, width, height);
+        for (const batch of batches) {
+            if (!batch.image) continue;
+            pixels.fill(0);
+            for (let k = 0; k < batchSize && batch.start + k < clouds.length; k++) {
+                project(clouds[batch.start + k], k, pixels, eye.x, eye.y);
+            }
+            images.UpdateRgba(batch.image, pixels, width, height);
+        }
     }
 
     function play() {
-        if (scene.kind === "playing" || !uniformId) return;
+        if (scene.kind === "playing" || !batches[0].uniformId) return;
         const run = { kind: "playing" };
         scene = run;
         run.handle = task.defer(async () => {
@@ -141,28 +153,58 @@ function create(ctx) {
                     for (const c of clouds) advance(c, h);
                 }
                 upload();
-                shaders.SetUniforms(uniformId, [eye.x, run.highlight, eye.y, time], 3);
+                for (const batch of batches) {
+                    if (batch.uniformId) shaders.SetUniforms(batch.uniformId, [eye.x, batch.highlight, eye.y, time], 3);
+                }
             }
         });
     }
 
-    function bind(points, values, playing) {
-        aim = { x: values[3], y: values[5] };
-        if (!playing || !points.length) stop();
+    function resize(count) {
+        while (batches.length > count) {
+            const batch = batches.pop();
+            if (batch.image) images.Release(batch.image);
+            if (batch.uniformId) shaders.ReleaseUniforms(batch.uniformId);
+        }
+        while (batches.length < count) {
+            batches.push({
+                start: batches.length * batchSize,
+                uniformId: shaders.Uniforms(new Array(64).fill(0)),
+                image: images.CreateSurface(width, height),
+            });
+        }
+    }
+
+    function bind(points, target, playing) {
+        aim = target;
+        // Keep one pass for the sky even when the viewport is empty.
+        resize(Math.max(1, Math.ceil(points.length / batchSize)));
+        if (!playing || !points.length) pause();
         else play();
-        if (scene.kind === "playing") scene.highlight = values[4];
-        if (
-            points.length !== clouds.length ||
-            points.some((p, i) => p.node.id !== clouds[i].id || p.seed !== clouds[i].seed)
-        ) {
-            clouds = points.map((p) => clouds.find((c) => c.id === p.node.id && c.seed === p.seed) || cloud(p));
+        const matches = (p, c) => c.id === p.node.id && c.seed === p.seed && c.strength === p.strength;
+        if (points.length !== clouds.length || points.some((p, i) => !matches(p, clouds[i]))) {
+            const previous = new Map(clouds.map((c) => [c.id, c]));
+            clouds = points.map((p) => {
+                const c = previous.get(p.node.id);
+                return c && matches(p, c) ? c : cloud(p);
+            });
             upload();
         }
-        values[3] = eye.x;
-        values[5] = eye.y;
-        values[6] = time;
-        if (uniformId) shaders.SetUniforms(uniformId, values);
-        return { uniformId, textures: image ? [{ image, fit: "stretch" }] : [] };
+        return batches.map((batch) => ({
+            points: points.slice(batch.start, batch.start + batchSize),
+            shader(values) {
+                batch.highlight = values[4];
+                values[3] = eye.x;
+                values[5] = eye.y;
+                values[6] = time;
+                if (batch.uniformId) shaders.SetUniforms(batch.uniformId, values);
+                return {
+                    uniforms: values,
+                    uniformId: batch.uniformId,
+                    textures: batch.image ? [{ image: batch.image, fit: "stretch" }] : [],
+                };
+            },
+        }));
     }
 
     function displace(id, dx, dy) {

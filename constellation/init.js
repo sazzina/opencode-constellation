@@ -4,6 +4,8 @@ const nav = require("./navigation");
 const map = require("./map");
 const workspace = require("./workspace");
 const storage = require("./storage");
+const organize = require("./organize");
+const context = require("./context");
 
 module.exports = plugin.defineWindow((ctx) => {
     const App = ctx.GetService("App");
@@ -25,7 +27,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const System = ctx.GetService("System");
     const Shaders = ctx.GetService("Shaders");
     const motion = require("./motion").create(ctx, refresh);
-    let shader, gravity, flow;
+    let shader, gravity, flow, filament;
     App.VisibilityChanged.Connect((visible) => {
         motion.step(visible ? "show" : "hide");
         if (!visible) gravity?.stop();
@@ -33,6 +35,7 @@ module.exports = plugin.defineWindow((ctx) => {
     });
     let mode = { kind: "browse" };
     let gesture = { kind: "idle" };
+    let undo = { kind: "empty" };
     let hover = null,
         warning = "",
         frame,
@@ -181,6 +184,56 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    // Sharing has its own file. A layout save (including a partial session
+    // index) must never overwrite a privacy choice or an unrelated note.
+    function openContext(node) {
+        const project = tree.by[node.projectKey ?? node.id];
+        if (!tree.native || !project.parent || (native.live() && Servers.Current() !== "local")) return;
+        const file = native.live() ? "context-v1.json" : "sample-context-v1.json";
+        const request = { kind: "context-loading", id: node.id };
+        mode = request;
+        refresh();
+        task.spawn(async () => {
+            try {
+                const raw = await App.ReadDataFileAsync(file);
+                if (mode !== request) return;
+                const config = context.settings(raw == null ? null : JSON.parse(raw));
+                mode = { kind: "context", id: node.id, project: project.id, config, file };
+                edit.SetText(context.note(config, node) ?? "");
+                refresh();
+            } catch {
+                if (mode !== request) return;
+                mode = { kind: "browse" };
+                warn("Could not read AI context settings.");
+            }
+        });
+    }
+
+    function saveContext(node) {
+        if (mode.kind !== "context" || mode.id !== node.id || mode.project !== (node.projectKey ?? node.id)) return;
+        const text = edit.Text().trim();
+        if (text.length > context.limit) return warn("Shorten the note to " + context.limit + " characters.");
+        const draft = mode;
+        const config = draft.config;
+        config.names[draft.project] = tree.by[draft.project].name;
+        if (text) config.notes[node.id] = { project: draft.project, text };
+        else delete config.notes[node.id];
+        const request = { kind: "context-saving", id: node.id };
+        mode = request;
+        edit.Blur();
+        refresh();
+        task.spawn(async () => {
+            const result = await App.WriteDataFileAsync(draft.file, JSON.stringify(config)).catch(() => null);
+            if (mode !== request) return;
+            if (!result?.ok) {
+                mode = draft;
+                return warn("Could not save AI context. Previous sharing settings still apply.");
+            }
+            mode = { kind: "browse" };
+            refresh();
+        });
+    }
+
     // Reading the saved view for a conversation doesn't start shaders or a server scan.
     function getSource(key) {
         if (!cache[key]) {
@@ -226,10 +279,12 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function activate(key) {
         settle();
+        undo = { kind: "empty" };
         // Fictional topic maps have no session IDs and belong only in the offline demo.
         if (native.live()) key = "native";
         if (shader === undefined) {
             shader = Shaders.Load("nebula.wgsl");
+            filament = Shaders.Load("filament.wgsl");
             if (shader) gravity = require("./gravity").create(ctx);
             flow = require("./flow").create(Shaders);
         }
@@ -381,18 +436,27 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function arrange() {
         settle();
+        undo = { kind: "empty" };
         hover = null;
         const clusters = state.view === "clusters";
         const offsets = clusters ? state.clusterOffsets : state.offsets;
-        // Tree drags also displace collapsed descendants. Cluster drags only
-        // affect the direct children of the current scope.
+        // Tree drags also displace collapsed descendants. Each cluster
+        // level has its own layout, separate from its embedded stars.
         for (const id of Object.keys(offsets)) {
             const node = tree.by[id];
             if (!node || state.pins[id] || id === state.scope) continue;
             if (clusters ? node.parent === state.scope : node.path.includes(state.scope)) delete offsets[id];
         }
-        state.camera = nav.home();
+        if (clusters) {
+            for (const p of frame.points) {
+                for (const star of p.satellites) {
+                    if (!state.pins[star.node.id]) delete state.starOffsets[star.node.id];
+                }
+            }
+        }
         const layout = () => map.layout(state, tree, frame.width, frame.height, flight, false, detail);
+        if (clusters && Object.keys(state.pins).length) organize.keepPins(frame, layout(), state);
+        state.camera = nav.home();
         const arranged = layout();
         fit(arranged);
         // Auto detail can collapse a large tree after fitting. Center the
@@ -403,9 +467,67 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    function dropSession(kind, e) {
+        const node = tree.by[gesture.node.id];
+        if (!node) {
+            gesture = { kind: "idle" };
+            return refresh();
+        }
+        const linking = gesture.kind === "link-session";
+        const hit = linking ? organize.handleAt(frame, e)?.point ?? map.hit(frame, e, true) : null;
+        const drop = organize.target(frame, tree, state, node, e, hit, linking);
+        if (kind === "move") {
+            gesture.drop = drop;
+            return refresh();
+        }
+        const drag = gesture;
+        gesture = { kind: "idle" };
+        hover = null;
+        if (drop.kind === "cancel") return refresh();
+        if (drop.kind === "choose") return chooseTarget(node, drop.projectID);
+        if (drop.kind === "blocked") return warn(drop.text);
+        applyDrop(drop, drag);
+    }
+
+    function chooseTarget(node, project) {
+        if (state.pins[node.id]) return warn("Unpin this conversation first");
+        state.selected = node.id;
+        inspector = true;
+        mode = { kind: "choose-topic", project };
+        edit.SetText("");
+        hover = null;
+        refresh();
+    }
+
+    function applyDrop(drop, drag) {
+        const previous = organize.snapshot(state);
+        const scope = state.scope;
+        const camera = state.camera;
+        const selected = state.selected;
+        if (!organize.apply(drop, drag, frame, tree, state)) return refresh();
+        if (drop.kind !== "move") rebuild();
+        const layoutChanged = drop.kind !== "connect" && drop.kind !== "disconnect";
+        if (layoutChanged && scope === state.scope && Object.keys(state.pins).length) {
+            const layout = map.layout(state, tree, frame.width, frame.height, flight, false, detail);
+            organize.keepPins(frame, layout, state);
+        }
+        // Removing the only child can take us out of an empty scope.
+        if (scope !== state.scope) Object.assign(previous, { scope, camera });
+        if (selected !== state.selected) previous.selected = selected;
+        undo = { kind: "drop", previous, name: drop.node.name };
+        if (mode.kind === "choose-topic") {
+            edit.Blur();
+            mode = { kind: "browse" };
+        }
+        source.store.save(state);
+        refresh();
+    }
+
     function pointer(kind, e) {
         if (kind === "down") {
-            const p = map.hit(frame, e);
+            const handle = organize.handleAt(frame, e);
+            const p = handle?.point ?? map.hit(frame, e);
+            warning = "";
             gesture = {
                 kind: "pressed",
                 x: e.x,
@@ -413,6 +535,8 @@ module.exports = plugin.defineWindow((ctx) => {
                 node: p && p.node,
                 inspect: e.shift || e.button === "right",
                 embedded: !!p?.embedded,
+                handle: !!handle,
+                label: p?.label,
             };
             if (mode.kind === "sources" || search.Text()) {
                 mode = { kind: "browse" };
@@ -424,7 +548,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         if (gesture.kind === "idle") {
             if (kind === "move") {
-                const p = map.hit(frame, e);
+                const p = organize.handleAt(frame, e)?.point ?? map.hit(frame, e);
                 const id = p && p.node.id;
                 if (state.view === "clusters" && frame.motion && state.particles) {
                     gravity?.look((e.x * 2) / frame.width - 1, (e.y * 2) / frame.height - 1);
@@ -439,23 +563,35 @@ module.exports = plugin.defineWindow((ctx) => {
         const dx = e.x - gesture.x,
             dy = e.y - gesture.y;
         const node = gesture.node;
-        if (gesture.kind === "pressed" && Math.hypot(dx, dy) > 7) {
-            gesture = { kind: node && !gesture.embedded ? "move-branch" : "pan", x: gesture.x, y: gesture.y, node };
+        if (gesture.kind === "pressed" && Math.hypot(dx, dy) > (node?.native ? 3 : 7)) {
+            if (gesture.inspect) {
+                gesture = { kind: "idle" };
+                return;
+            }
+            if (node?.native && (gesture.handle || node.id !== state.scope)) {
+                stopDetail();
+                gesture = gesture.handle
+                    ? { ...gesture, kind: "link-session" }
+                    : { ...gesture, kind: "move-session", obstacles: organize.obstacles(frame, state, node) };
+            } else if (node && !gesture.embedded && node.id !== state.scope) {
+                gesture = { ...gesture, kind: "move-branch", previous: organize.snapshot(state) };
+            } else gesture = { ...gesture, kind: "pan", camera: { ...state.camera } };
         }
-        if (gesture.kind === "move-branch" && node.id === state.scope) gesture.kind = "pan";
+        if (gesture.kind === "link-session" || gesture.kind === "move-session") return dropSession(kind, e);
         if (gesture.kind === "move-branch" && !state.pins[node.id]) {
-            const cluster = state.view === "clusters";
-            if (cluster) {
-                const radius = frame.visible[node.id]?.r || 1;
+            if (state.view === "clusters") {
+                const point = frame.visible[node.id];
+                const radius = point?.r || 1;
                 gravity?.displace(node.id, dx / radius, dy / radius);
-            }
-            const offsets = cluster ? state.clusterOffsets : state.offsets;
-            for (const n of cluster ? [node] : tree.list) {
-                const at = n.path.indexOf(node.id);
-                if (at === -1 || n.path.slice(at).some((id) => state.pins[id])) continue;
-                const old = offsets[n.id] || { x: 0, y: 0 };
-                offsets[n.id] = { x: old.x + dx / frame.scale, y: old.y + dy / frame.scale };
-            }
+                model.shift(state.clusterOffsets, node.id, dx / frame.scale, dy / frame.scale);
+                // Embedded stars inherit the project's motion until the first pin.
+                for (const star of point?.satellites ?? []) {
+                    const child = star.node;
+                    if (!state.pins[child.id] || child.path.slice(0, -1).some((id) => state.pins[id])) continue;
+                    model.shift(state.starOffsets, child.id, -dx / frame.scale, -dy / frame.scale);
+                }
+            } else model.shiftBranch(state, node, dx / frame.scale, dy / frame.scale);
+            if (kind === "up") undo = { kind: "empty" };
         } else if (gesture.kind === "pan") {
             state.camera.x -= dx / frame.scale;
             state.camera.y -= dy / frame.scale;
@@ -470,7 +606,9 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         const click = gesture.kind === "pressed";
         const inspect = gesture.inspect;
+        const handle = gesture.handle;
         gesture = { kind: "idle" };
+        if (click && handle && !inspect) return chooseTarget(tree.by[node.id]);
         if (click && node) {
             warning = "";
             if (!inspect && (node.native || node.onlySession)) return openSession(node.onlySession ?? node);
@@ -496,8 +634,13 @@ module.exports = plugin.defineWindow((ctx) => {
             const edge = map.bridgeAt(frame, e);
             if (edge) {
                 const link = edge.links[0];
-                state.selected = link.from.path.includes(edge.a.node.id) ? edge.a.node.id : edge.b.node.id;
-                mode = { kind: "evidence", id: link.from.id + "/" + link.to.id };
+                if (tree.native) {
+                    state.selected = link.from.id;
+                    mode = { kind: "browse" };
+                } else {
+                    state.selected = link.from.path.includes(edge.a.node.id) ? edge.a.node.id : edge.b.node.id;
+                    mode = { kind: "evidence", id: link.from.id + "/" + link.to.id };
+                }
                 inspector = true;
             }
         }
@@ -507,8 +650,16 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function send(kind, value) {
         if (!open) return;
+        if (kind === "cancel-drag" || (kind === "escape" && gesture.kind !== "idle")) {
+            if (gesture.kind === "move-branch") Object.assign(state, gesture.previous);
+            if (gesture.kind === "pan") state.camera = gesture.camera;
+            gesture = { kind: "idle" };
+            hover = null;
+            return refresh();
+        }
+        if (kind === "wheel" && gesture.kind !== "idle") return;
         if (kind === "close") return toggle();
-        if (mode.kind === "creating") return;
+        if (mode.kind === "creating" || mode.kind === "context-saving") return;
         if (flight.kind !== "rest") {
             // Hit-test the displayed frame before settling. Ignore departing
             // stars and empty space, but never swallow a visible session click.
@@ -523,6 +674,31 @@ module.exports = plugin.defineWindow((ctx) => {
         const n = tree.by[state.selected];
         const before = model.depth(state, tree);
         switch (kind) {
+            case "context":
+                return openContext(n);
+            case "context-scope":
+                if (mode.kind !== "context" || !context.scopes.includes(value)) return;
+                mode.config.projects[mode.project] = value;
+                return refresh();
+            case "context-hide":
+                if (mode.kind !== "context" || !n.native || n.id !== mode.id) return;
+                if (mode.config.hidden[n.id]) delete mode.config.hidden[n.id];
+                else mode.config.hidden[n.id] = true;
+                return refresh();
+            case "context-save":
+                return saveContext(n);
+            case "undo":
+                if (undo.kind !== "drop") return;
+                settle();
+                Object.assign(state, undo.previous);
+                undo = { kind: "empty" };
+                if (mode.kind === "choose-topic") {
+                    edit.Blur();
+                    mode = { kind: "browse" };
+                }
+                hover = null;
+                rebuild();
+                break;
             case "escape":
                 if (mode.kind === "browse" && !search.Text()) {
                     if (state.scope === "root" && state.selected === "root") return toggle();
@@ -633,6 +809,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 break;
             }
             case "pin":
+                undo = { kind: "empty" };
                 if (state.pins[n.id]) delete state.pins[n.id];
                 else state.pins[n.id] = true;
                 break;
@@ -656,6 +833,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 edit.Focus();
                 return refresh();
             case "cancel":
+                edit.Blur();
                 mode = { kind: "browse" };
                 return refresh();
             case "commit": {
@@ -675,21 +853,19 @@ module.exports = plugin.defineWindow((ctx) => {
                 break;
             }
             case "move-session":
+                if (n.native) return chooseTarget(n);
                 mode = { kind: "choose-topic" };
                 edit.SetText("");
                 return refresh();
+            case "connect":
+            case "disconnect":
+                return applyDrop({ kind, node: n, other: tree.by[value] });
             case "file": {
                 const destination = tree.by[value];
                 if (tree.native) {
-                    if (state.pins[n.id] || !n.native) return;
-                    if (value === "root" && n.moved) delete state.membership[n.id];
-                    else if (model.canParent(n, destination)) state.membership[n.id] = { parent: value };
-                    else return;
-                    delete state.offsets[n.id];
-                    delete state.clusterOffsets[n.id];
-                    rebuild();
-                    focus(value === "root" ? n.projectKey : value);
-                    break;
+                    const target = value === "root" ? tree.by[n.projectKey] : destination;
+                    if (!n.native || !target) return;
+                    return applyDrop({ kind: "link", node: n, parent: target });
                 }
                 if (n.type !== "Session" || !destination || destination.type === "Session" || !destination.parent)
                     return;
@@ -726,7 +902,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (key === "Escape") send("escape");
     });
     edit.Changed.Connect(() => {
-        if (mode.kind === "choose-topic") refresh();
+        if (mode.kind === "choose-topic" || mode.kind === "context") refresh();
     });
     edit.KeyPressed.Connect((key) => {
         if (key === "Escape") send("cancel");
@@ -772,13 +948,20 @@ module.exports = plugin.defineWindow((ctx) => {
                     );
                     frame.loading = source.index?.kind === "loading";
                     frame.native = tree.native;
+                    if (gesture.kind === "link-session" || gesture.kind === "move-session") {
+                        frame.drop = gesture.drop;
+                        if (gesture.kind === "move-session") organize.movePreview(frame, gesture, state);
+                    }
                     if (tree.native) traffic.attach(frame, state, Servers.Current());
                     frame.skyWidth = state.view === "tree" ? frame.width : width;
                     frame.shader = shader;
                     if (state.view === "tree") {
                         gravity?.stop();
                         if (frame.motion && !tree.native) frame.flow = flow;
-                    } else frame.gravity = gravity;
+                    } else {
+                        frame.gravity = gravity;
+                        frame.filament = filament;
+                    }
                     const finish = motion.begin(frame, source.key + ":" + state.view);
                     const result = workspace.render(view, {
                         width,
@@ -801,10 +984,12 @@ module.exports = plugin.defineWindow((ctx) => {
                         tree,
                         mode,
                         warning,
+                        undo,
                         results,
                         query,
                         source: source.key,
                         live: native.live(),
+                        local: !native.live() || Servers.Current() === "local",
                         canCreate:
                             inspector && source.index?.kind === "ready" && native.canCreate(tree.by[state.selected]),
                     });

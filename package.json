@@ -1,6 +1,6 @@
 {
   "name": "opencode-constellation",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Explore projects and conversation branches in OpenCode Desktop with a star map and circuit tree.",
   "license": "SEE LICENSE IN LICENSE",
   "keywords": [
@@ -11,6 +11,7 @@
     "visualization"
   ],
   "exports": {
+    "./server": "./constellation/server.js",
     "./gui-experimental": "./constellation/plugin.toml"
   },
   "files": [

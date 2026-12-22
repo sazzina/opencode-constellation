@@ -340,11 +340,11 @@ function render(frame, state, selected, hover) {
         }
         if (opacity > 0.95 && !p.ports) occupied.push({ x: x - r, y: y - r, w: r * 2, h: r * 2 });
     }
-    const priority = (p) => (p.node.id === state.selected ? -1 : p.depth);
+    const priority = (p) => (p.dragLabel ? Infinity : p.node.id === state.selected ? -1 : p.depth);
     for (const p of frame.points.slice().sort((a, b) => priority(a) - priority(b))) {
         // The terminal lights up just before the title fades in.
         const opacity = (p.opacity ?? 1) ** 2;
-        if (!visible(p) || opacity < 0.025) continue;
+        if ((!p.dragLabel && !visible(p)) || opacity < 0.025) continue;
         const n = p.node;
         const pinned = state.pins[n.id];
         const hot = active(p);
@@ -380,22 +380,26 @@ function render(frame, state, selected, hover) {
                     ? "Open session"
                     : n.sessions + (n.sessions === 1 ? " session" : " sessions");
         const title = retro.width(n.name, size, { tag: true });
-        const w = Math.min(room, limit, Math.max(58, retro.width(count, 14) + 16, title + 16 + overhead));
+        const w =
+            p.dragLabel?.w ?? Math.min(room, limit, Math.max(58, retro.width(count, 14) + 16, title + 16 + overhead));
         if (w < 48) continue;
         const wrap = frame.forest && title > w - overhead - 14;
         const h = frame.forest ? (p.major ? 40 : 26) + (wrap ? size + 3 : 0) : root ? 32 : p.major ? 42 : small;
         const anchor = left ? p.x - w / 2 + (right - p.x - w / 2) * opening : centered ? p.x - w / 2 : start;
-        const x = Math.max(6, Math.min(edge - w, anchor));
+        const x = p.dragLabel?.x ?? Math.max(6, Math.min(edge - w, anchor));
         const above = p.y - p.r - h - 12;
-        const y = root
-            ? above + opening * (left ? p.y - h / 2 - above : p.ports ? p.r - 1 : 0)
-            : centered
-              ? p.y + p.r + 8
-              : p.y - h / 2;
-        if (y < 0 || y + h > frame.height) continue;
+        const y = p.dragLabel
+            ? p.dragLabel.y
+            : root
+              ? above + opening * (left ? p.y - h / 2 - above : p.ports ? p.r - 1 : 0)
+              : centered
+                ? p.y + p.r + 8
+                : p.y - h / 2;
+        if (!p.dragLabel && (y < 0 || y + h > frame.height)) continue;
         const box = { x, y, w, h: p.ports && !frame.horizontal ? h + 19 : h };
         const blocks = (o) => x < o.x + o.w + 1 && o.x < x + w + 1 && y < o.y + o.h + 1 && o.y < y + h + 1;
-        if (n.id !== state.selected && occupied.some(blocks)) continue;
+        const placed = p.dragLabel || (n.native && state.offsets[n.id]);
+        if (!placed && n.id !== state.selected && occupied.some(blocks)) continue;
         p.label = box;
         occupied.push(box);
         const color =

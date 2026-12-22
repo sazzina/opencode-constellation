@@ -116,21 +116,10 @@ fn atmosphere(uv: vec2<f32>, time: f32, base: vec3<f32>, eye:vec2<f32>) -> vec3<
     return mix(lit,base,smoothstep(0.28,0.75,max(base.b,base.r)));
 }
 
-// Star size and radiance follow the same stable seed as its dust, independent
-// of how many neighbours are visible or where the pointer is.
-fn luminosity(seed: u32) -> f32 {
-    if (seed == 3u || seed % 10u == 0u) { return 1.0; }
-    if (seed == 1u) { return 0.81; }
-    if (seed == 2u) { return 0.39; }
-    if (seed == 4u) { return 0.67; }
-    if (seed == 5u) { return 0.52; }
-    return 0.37 + 0.49 * fract(f32(seed % 65521u) * 0.618034);
-}
-
 // Radii in reference pixels, measured at the stars centered on (746,130)
 // and (831,233). Diffraction fades both along each ray and across it.
-fn starlight(pixel: vec2<f32>, size: f32, cool: bool, power: f32, sky: vec3<f32>) -> vec3<f32> {
-    let scale = clamp(size * 0.0061, 0.41, 1.45) * (0.23 + 0.77*power*power);
+fn starlight(pixel: vec2<f32>, size: f32, cool: bool, power: f32, sky: vec4<f32>) -> vec4<f32> {
+    let scale = clamp(size * 0.0061, 0.45, 1.35) * (0.23 + 0.77*power*power);
     let p = abs(pixel) / scale;
     let r = length(p);
     let brilliant = power > 0.9;
@@ -140,10 +129,10 @@ fn starlight(pixel: vec2<f32>, size: f32, cool: bool, power: f32, sky: vec3<f32>
     let inner = select(swatch(0xFAEEF2u),swatch(0xEBEAFFu),cool);
     let outer = select(swatch(0xD5DADBu),swatch(0x98A5E0u),cool);
     let halo = select(swatch(0xB2A19Bu),swatch(0x41429Cu),cool);
-    let light = mix(sky,halo,0.56*exp(-r*r/565.0));
+    let light = mix(sky,vec4<f32>(halo,1.0),0.56*exp(-r*r/565.0));
     let core = 1.0-smoothstep(3.6,18.6*warm,r);
-    let center = mix(inner,swatch(0xFFFFFFu),1.0-smoothstep(2.0,10.0,r));
-    let peak = 0.48 + 0.52*power;
+    let center = vec4<f32>(mix(inner,swatch(0xFFFFFFu),1.0-smoothstep(2.0,10.0,r)),1.0);
+    let peak = min(1.0, 0.48 + 0.52*power);
 
     // Dim stars have round cores. The middle range has a short glint.
     if (power < 0.63) { return mix(light,center,core*peak); }
@@ -157,7 +146,7 @@ fn starlight(pixel: vec2<f32>, size: f32, cool: bool, power: f32, sky: vec3<f32>
     let reach = select(0.54*(1.0-smoothstep(11.0,46.0,r)),1.0,brilliant);
     let rays = max(width.x*tail, width.y*short*0.83) * reach;
     let tint = mix(inner,outer,smoothstep(15.0,68.0,r));
-    return mix(mix(light,tint,rays),center,core*peak);
+    return mix(mix(light,vec4<f32>(tint,1.0),rays),center,core*peak);
 }
 
 // A sparse foreground plane moves further than the resolved star field.
@@ -185,7 +174,7 @@ fn motes(p:vec2<f32>) -> f32 {
     return (0.08+0.80*power) * exp(-1.9*d2/(r*r)) * (1.0-smoothstep(0.012,0.0225,d2));
 }
 
-fn nebula(point:vec2<f32>, eye:vec2<f32>, hue:vec3<f32>, seed:u32, sky:vec3<f32>, time:f32, light:f32, offset:vec2<f32>) -> vec3<f32> {
+fn nebula(point:vec2<f32>, eye:vec2<f32>, hue:vec3<f32>, seed:u32, sky:vec4<f32>, time:f32, light:f32, offset:vec2<f32>) -> vec4<f32> {
     let phase = f32(seed%131u);
     let origin = vec3<f32>(f32(seed%31u)*3.65, f32(seed%71u)*1.73, f32(seed%43u)*0.7);
     let envelope = 1.0 - smoothstep(1.08, 1.74, length(point));
@@ -206,9 +195,9 @@ fn nebula(point:vec2<f32>, eye:vec2<f32>, hue:vec3<f32>, seed:u32, sky:vec3<f32>
         let haze = 0.76*volume(q) + 0.24*volume(q*2.45);
         let density = weight * (0.35+1.3*haze);
         let mist = mix(hue,lit,0.25*exp(-3.8*d2));
-        color = mix(color,mist,0.126*light*density);
+        color = mix(color,vec4<f32>(mist,1.0),0.126*light*density);
         let grit = motes(pos.xy*(11.0+2.0*f32(j)) + origin.xy + 9.0*wind.xy + 7.1*z + haze);
-        color = mix(color,lit,0.71*grit*light*density);
+        color = mix(color,vec4<f32>(lit,1.0),0.71*grit*light*density);
     }
     return color;
 }
@@ -254,27 +243,34 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let depth = rune_param(7u);
     // New levels are re-based in the scene, but the distant field moves
     // continuously through the camera flight. Keep enough overscan at the edges.
-    let uv = in.uv * 0.964 + 0.018 + 0.008*eye;
-    let base = rune_sample_srgb(uv);
     let time = rune_param(6u);
-    let distant = uv + 0.009*eye + vec2<f32>(0.073,-0.045)*sin(depth*0.81);
-    let sky = distantStars(uv*dimensions, dimensions, base.rgb);
-    var color = atmosphere(distant,time,sky,eye);
+    // Negative counts mark transparent batches above the base sky.
+    let count = rune_param(2u);
+    var color = vec4<f32>(0.0);
+    if (count >= 0.0) {
+        let uv = in.uv * 0.964 + 0.018 + 0.008*eye;
+        let base = rune_sample_srgb(uv);
+        let distant = uv + 0.009*eye + vec2<f32>(0.073,-0.045)*sin(depth*0.81);
+        let sky = distantStars(uv*dimensions, dimensions, base.rgb);
+        color = vec4<f32>(atmosphere(distant,time,sky,eye),base.a);
+    }
 
     for (var k = 0u; k < 8u; k++) {
-        if (f32(k) >= rune_param(2u)) { break; }
-        // Per cluster: center, radius, packed RGB, opacity, star brightness, stable seed.
+        if (f32(k) >= abs(count)) { break; }
+        // The low byte of the seed encodes the size of the whole branch.
         let i = 8u + 7u*k;
         let opacity = rune_param(i+4u);
         if (opacity <= 0.0) { continue; }
         let xy = vec2<f32>(rune_param(i), rune_param(i+1u));
         let size = rune_param(i+2u);
-        let seed = u32(rune_param(i+6u));
+        let packed = u32(rune_param(i+6u));
+        let seed = packed >> 8u;
+        let strength = f32(packed & 255u) / 255.0;
         let point = (pixel-xy) / max(1.0, size * select(1.12,1.17,seed%2u==0u));
         let radius = length(point);
         if (radius > 1.75) { continue; }
         let hue = swatch(u32(rune_param(i+3u)));
-        let highlight = select(1.0, 1.17, rune_param(4u) == f32(k));
+        let highlight = (0.47 + 0.84*strength) * select(1.0, 1.17, rune_param(4u) == f32(k));
         var offset = vec2<f32>(0.0);
         var sparks = vec2<f32>(0.0);
         if (rune_tex0_size().x >= 73.0) {
@@ -285,15 +281,19 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
             offset = (rune_linear_to_srgb(value.rgb).xy*255.0 - 128.0)/127.0;
             sparks = grains(point,tile,size)*highlight;
         }
-        let glow = mix(hue,swatch(0xFFFFFFu),clamp(0.14+(sparks.x+sparks.y)*0.74,0.0,1.0));
+        let glow = vec4<f32>(mix(hue,swatch(0xFFFFFFu),clamp(0.14+(sparks.x+sparks.y)*0.74,0.0,1.0)),1.0);
         // More distant stars shine through the column of gas. Nearby
         // particles pass in front of it, so the two populations cross in depth.
         let far = mix(color,glow,min(1.0,sparks.x));
         let field = nebula(point,eye,hue,seed,far,time,highlight,offset);
         let dust = mix(field,glow,min(1.0,sparks.y));
-        let star = starlight(pixel-xy, size, hue.b > hue.r, luminosity(seed), dust);
+        let star = starlight(pixel-xy, size, hue.b > hue.r, 0.30 + 1.0*strength, dust);
         color = mix(color,mix(dust,star,rune_param(i+5u)),opacity);
     }
-    color = foreground(in.uv,eye,dimensions,depth,time,color);
-    return rune_from_srgb(vec4<f32>(min(color, vec3<f32>(1.0)),base.a));
+    if (count < 0.0) {
+        // Interpolation above accumulates premultiplied color.
+        return rune_from_srgb(vec4<f32>(color.rgb / max(color.a,0.00001),color.a));
+    }
+    let lit = foreground(in.uv,eye,dimensions,depth,time,color.rgb);
+    return rune_from_srgb(vec4<f32>(min(lit, vec3<f32>(1.0)),color.a));
 }

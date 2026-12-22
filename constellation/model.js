@@ -11,6 +11,7 @@ function initial() {
         camera: navigation.home(),
         cameras: {},
         clusterOffsets: {},
+        starOffsets: {},
         detail: "auto",
         layers: "auto",
         links: false,
@@ -21,6 +22,8 @@ function initial() {
         names: {},
         added: [],
         membership: {},
+        connections: [],
+        order: {},
     };
 }
 
@@ -48,6 +51,19 @@ function restore(data, source) {
     const camera = (value) => point(value) && Number.isFinite(value.zoom) && value.zoom >= 0.2 && value.zoom <= 8;
     const title = (text) => typeof text === "string" && text.trim().length && text.length <= 48;
     const native = source.key === "native";
+    if (native && Array.isArray(data.connections)) {
+        const by = new Map(source.nodes.map((n) => [n.id, n]));
+        const seen = new Set();
+        for (const pair of data.connections) {
+            if (!Array.isArray(pair) || pair.length !== 2) continue;
+            if (!canConnect(by.get(pair[0]), by.get(pair[1]))) continue;
+            const ids = pair.slice().sort();
+            const key = JSON.stringify(ids);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            s.connections.push(ids);
+        }
+    }
     if (!native && Array.isArray(data.added)) {
         for (const n of data.added) {
             if (!n || typeof n.id !== "string" || !/^local-\d+$/.test(n.id) || known.has(n.id)) continue;
@@ -71,6 +87,11 @@ function restore(data, source) {
         if (data.branches && typeof data.branches[id] === "boolean") s.branches[id] = data.branches[id];
         if (data.offsets && point(data.offsets[id])) s.offsets[id] = data.offsets[id];
         if (data.clusterOffsets && point(data.clusterOffsets[id])) s.clusterOffsets[id] = data.clusterOffsets[id];
+        if (point(data.starOffsets?.[id])) s.starOffsets[id] = data.starOffsets[id];
+        if (native && id !== "root" && Array.isArray(data.order?.[id])) {
+            const ids = new Set(data.order[id].filter((child) => child !== id && sessions.has(child)));
+            if (ids.size) s.order[id] = [...ids];
+        }
         if (data.cameras && camera(data.cameras[id])) s.cameras[id] = data.cameras[id];
         if (data.names && title(data.names[id])) s.names[id] = data.names[id];
     }
@@ -138,13 +159,17 @@ function conversations(state, source) {
     for (let i = 0; i < list.length; i++) {
         const parent = list[i];
         if (parent === root) parent.children.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-        else
+        else {
+            const order = state.order[parent.id];
+            const rank = order && new Map(order.map((id, index) => [id, index]));
             parent.children.sort(
                 (a, b) =>
+                    (rank && (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size)) ||
                     Number(!!b.children.length) - Number(!!a.children.length) ||
                     (b.native.created || 0) - (a.native.created || 0) ||
                     a.id.localeCompare(b.id)
             );
+        }
         for (const [index, n] of parent.children.entries()) {
             n.path = parent.path.concat(n.id);
             n.group = parent === root ? n.id : parent.group;
@@ -164,7 +189,34 @@ function conversations(state, source) {
         state.camera = navigation.home();
     }
     if (!by[state.selected]?.path.includes(state.scope)) state.selected = state.scope;
-    return { native: true, by, list, links: [], related: () => [] };
+    // Connections are undirected. Resolve them only after paths, counts and
+    // parentage are final so they can never affect the conversation tree.
+    const links = [];
+    const neighbors = new Map();
+    for (const [a, b] of state.connections) {
+        if (!canConnect(by[a], by[b])) continue;
+        links.push({ from: by[a], to: by[b] });
+        if (!neighbors.has(a)) neighbors.set(a, []);
+        if (!neighbors.has(b)) neighbors.set(b, []);
+        neighbors.get(a).push(by[b]);
+        neighbors.get(b).push(by[a]);
+    }
+    return { native: true, by, list, links, related: (node) => neighbors.get(node.id) ?? [] };
+}
+
+function canConnect(node, other) {
+    return !!(node?.native && other?.native && node.projectKey !== other.projectKey);
+}
+
+function connection(state, node, other, add) {
+    if (!canConnect(node, other)) return false;
+    const [a, b] = [node.id, other.id].sort();
+    const index = state.connections.findIndex((pair) => pair[0] === a && pair[1] === b);
+    if ((index >= 0) === add) return false;
+    state.connections = add
+        ? [...state.connections, [a, b]]
+        : state.connections.filter((_, i) => i !== index);
+    return true;
 }
 
 function canParent(node, parent) {
@@ -177,6 +229,61 @@ function canParent(node, parent) {
         node !== parent &&
         !parent.path?.includes(node.id)
     );
+}
+
+// Both the inspector and drag-and-drop change the same local edge. A project
+// is the destination for removing a link, never a new session parent.
+function linkProblem(state, node, target) {
+    if (state.pins[node.id]) return "Unpin this conversation first";
+    if (node.native.parentId) return "A child must stay under its real parent";
+    if (node.native.forkId) return "A fork must stay under its original conversation";
+    if (target.id === node.projectKey) return node.moved ? null : "Already at the project level";
+    if (!target.native || target.projectKey !== node.projectKey) return "Choose a parent in this project";
+    if (node.parent === target.id) return "Already under this conversation";
+    if (!canParent(node, target)) return "Cannot nest under a descendant";
+    return null;
+}
+
+function link(state, node, target) {
+    if (linkProblem(state, node, target)) return false;
+    if (target.native) state.membership[node.id] = { parent: target.id };
+    else delete state.membership[node.id];
+    const previous = state.order[node.parent];
+    if (previous) {
+        const next = previous.filter((id) => id !== node.id);
+        if (next.length) state.order[node.parent] = next;
+        else delete state.order[node.parent];
+    }
+    alignBranch(state, node, target);
+    delete state.clusterOffsets[node.id];
+    delete state.starOffsets[node.id];
+    return true;
+}
+
+function shift(offsets, id, dx, dy) {
+    const old = offsets[id] ?? { x: 0, y: 0 };
+    const x = old.x + dx;
+    const y = old.y + dy;
+    if (x || y) offsets[id] = { x, y };
+    else delete offsets[id];
+}
+
+function shiftBranch(state, node, dx, dy) {
+    const branch = [node];
+    for (const n of branch) {
+        if (state.pins[n.id]) continue;
+        shift(state.offsets, n.id, dx, dy);
+        for (const child of n.children) branch.push(child);
+    }
+}
+
+// Tree offsets are absolute. Remove the old branch displacement while
+// preserving any extra adjustments made to individual descendants.
+function alignBranch(state, node, parent) {
+    const old = state.offsets[node.id];
+    const next = state.offsets[parent.id];
+    if (!old && !next) return;
+    shiftBranch(state, node, (next?.x ?? 0) - (old?.x ?? 0), (next?.y ?? 0) - (old?.y ?? 0));
 }
 
 function totals(list, by, limit = 3) {
@@ -256,4 +363,20 @@ function add(state, model, parent, name) {
     return id;
 }
 
-module.exports = { initial, restore, build, clamp, depth, treeDetailZoom, add, canParent };
+module.exports = {
+    initial,
+    restore,
+    build,
+    clamp,
+    depth,
+    treeDetailZoom,
+    add,
+    canParent,
+    canConnect,
+    connection,
+    linkProblem,
+    link,
+    shift,
+    shiftBranch,
+    alignBranch,
+};

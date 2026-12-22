@@ -8,6 +8,7 @@ const nav = require("./navigation");
 const circuit = require("./circuit");
 const retro = require("./retro");
 const chamfer = require("./chamfer");
+const organize = require("./organize");
 
 function near(x, y, box) {
     return x >= box.x && y >= box.y && x <= box.x + box.w && y <= box.y + box.h;
@@ -17,7 +18,7 @@ function overlaps(a, b) {
     return a.x < b.x + b.w + 3 && b.x < a.x + a.w + 3 && a.y < b.y + b.h + 2 && b.y < a.y + a.h + 2;
 }
 
-function hit(frame, event) {
+function hit(frame, event, dragging) {
     const x = event.x,
         y = event.y;
     if (x > (frame.contentWidth ?? frame.width)) return null;
@@ -27,14 +28,15 @@ function hit(frame, event) {
         if (p.hidden || p.opacity < 0.5) continue;
         if (p.label && near(x, y, p.label)) return p;
         const d = Math.hypot(x - p.x, y - p.y);
-        if (d <= Math.max(p.r + 5, 12) && d < dist) {
+        const radius = dragging ? Math.min(44, Math.max(18, p.r + 7)) : Math.max(p.r + 5, 12);
+        if (d <= radius && d < dist) {
             candidate = p;
             dist = d;
         }
         for (const child of p.satellites || []) {
             if (child.label && near(x, y, child.label)) return child;
             const distance = Math.hypot(x - child.x, y - child.y);
-            if (distance < Math.max(14, child.r + 6) && distance < dist) {
+            if (distance < Math.max(dragging ? 18 : 14, child.r + 6) && distance < dist) {
                 candidate = child;
                 dist = distance;
             }
@@ -125,7 +127,8 @@ function layout(state, tree, width, height, flight, motion, detail) {
         ? branches(state, tree, width, height, level, detail)
         : nav.clusters(state, tree, width, height, flight, level);
     frame.level = level;
-    frame.bridges = isTree ? nav.bridges(state, tree, frame) : [];
+    frame.bridges = isTree || tree.native ? nav.bridges(state, tree, frame) : [];
+    frame.related = tree.related;
     frame.motion = motion;
     frame.eye = { x: 0, y: 0 };
     frame.depth = 0;
@@ -204,7 +207,7 @@ function render(view, frame, state, selected, hover, send) {
     const background = view.Memo("sky", width + "x" + h + state.view, () => sky.sky(width, h, treeMode, frame.shader));
     const layers = [!treeMode && frame.shader ? systems.clouds(frame, background, hover, state.particles) : background];
     if (treeMode) {
-        if (frame.bridges.length)
+        if (!frame.native && frame.bridges.length)
             layers.push(ui.canvas({ ...bounds, shapes: art.strands(frame.bridges, frame.points) }));
         layers.push(circuit.render(frame, state, selected, hover));
         if (state.links) layers.push(...references(frame));
@@ -224,17 +227,27 @@ function render(view, frame, state, selected, hover, send) {
                 ),
             ])
         );
+    if (frame.native) {
+        layers.push(organize.handles(frame, state));
+        if (frame.bridges.length) layers.splice(1, 0, ...organize.connections(frame, hover, treeMode));
+    }
+    if (frame.drop) layers.push(...organize.preview(frame, treeMode));
     layers.push(
-        ui.canvas({
-            ...bounds,
-            key: "star-map",
-            shapes: [],
-            label: "Conversation map",
-            onPointerDown: (e) => send("down", e),
-            onPointerMove: (e) => send("move", e),
-            onPointerUp: (e) => send("up", e),
-            onScroll: (e) => send("wheel", e),
-        })
+        ui.canvas(
+            {
+                ...bounds,
+                key: "star-map",
+                shapes: [],
+                label: "Conversation map",
+                onPointerDown: (e) => send("down", e),
+                onPointerMove: (e) => send("move", e),
+                onPointerUp: (e) => send("up", e),
+                onScroll: (e) => send("wheel", e),
+            },
+            // Canvas pointer-up omits Rune's cancellation flag. Capture primary
+            // gestures here so Escape and focus loss cannot commit a drop.
+            [ui.box({ ...bounds, key: "map-drag", onDrag: (e) => send(e.cancelled ? "cancel-drag" : e.phase, e) })]
+        )
     );
     return ui.box({ key: "map", w, h, clip: true, fill: palette.space }, layers);
 }
