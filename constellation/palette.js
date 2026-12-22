@@ -29,6 +29,8 @@ module.exports = {
     pearl: "#FFE8CC", // 573, 675
     sand: "#F4DFB8", // 1249, 498
     gold: "#F2C687", // 1516, 774
+    nearby: "#75DFB3",
+    decision: "#C2A1FF",
     amber: "#ECA476", // 1260, 529
     copper: "#B6784F", // 1185, 512
     rust: "#86402E", // 1235, 1110

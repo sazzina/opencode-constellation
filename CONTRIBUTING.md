@@ -25,7 +25,8 @@ The development flag `--plugin-dir` loads the folder without the normal approval
 | `plugin.toml`, `init.js` | Desktop entry point, controls, events and transitions |
 | `native.js`, `child-reply.js` | Session discovery, routing and explicit server writes |
 | `model.js`, `storage.js` | Project hierarchy, local links and saved layout |
-| `server.js`, `context.js` | V2 model request hook, read-only lookup, sharing rules and inspector preview |
+| `server.js`, `context.js`, `sharing.js` | V2 model request hook, read-only lookup, directional sharing and inspector preview |
+| `decisions.js`, `review.js` | Decision records, pending suggestions, approval, conflict and review rules |
 | `map.js`, `organize.js`, `filament.wgsl` | Hit targets, drag handles, cross-project strands, drop previews and undo |
 | `navigation.js`, `systems.js`, `gravity.js`, `nebula.wgsl` | Cluster layout, labels, particle motion and rendering |
 | `circuit.js`, `flow.js`, `glimmer.wgsl` | Tree layout, branch tracing and light pulses |

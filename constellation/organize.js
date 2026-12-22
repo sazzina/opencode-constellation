@@ -21,6 +21,17 @@ function handles(frame, state) {
         p.handle = { x, y };
         frame.handles.push({ x, y, point: p });
         if (frame.drop?.handle && frame.drop.node.id === p.node.id) continue;
+        if (frame.overview?.colors) {
+            const tint = frame.overview.colors.get(p.node.id) ?? palette.muted;
+            shapes.push({
+                kind: "circle",
+                center: [x, y],
+                radius: 7.5,
+                fill: tint + "25",
+                stroke: tint,
+                strokeWidth: tint === palette.muted ? 1 : 2,
+            });
+        }
         const color = state.pins[p.node.id] ? palette.muted : palette.ice;
         shapes.push({
             kind: "circle",
@@ -323,6 +334,7 @@ function snapshot(state) {
     return {
         membership: { ...state.membership },
         connections: state.connections,
+        connectionIDs: { ...state.connectionIDs },
         order: { ...state.order },
         branches: { ...state.branches },
         offsets: { ...state.offsets },
@@ -331,9 +343,9 @@ function snapshot(state) {
     };
 }
 
-function apply(drop, gesture, frame, tree, state) {
+function apply(drop, gesture, frame, tree, state, stamp) {
     const node = drop.node;
-    if (drop.kind === "connect") return model.connection(state, node, drop.other, true);
+    if (drop.kind === "connect") return model.connection(state, node, drop.other, true, stamp);
     if (drop.kind === "disconnect") return model.connection(state, node, drop.other, false);
     if (drop.kind === "link") {
         if (!model.link(state, node, drop.parent)) return false;

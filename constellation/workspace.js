@@ -6,7 +6,7 @@ const map = require("./map");
 const model = require("./model");
 const retro = require("./retro");
 const treeControls = require("./tree-controls");
-const context = require("./context");
+const sharingPanel = require("./sharing");
 
 const base = palette.space;
 const border = palette.border;
@@ -558,108 +558,6 @@ function destinations(c) {
     ]);
 }
 
-function contextEditor(c) {
-    if (c.mode.kind === "context-loading") return caption("LOADING AI CONTEXT…");
-    if (c.mode.kind === "context-saving") return caption("SAVING AI CONTEXT…");
-    const n = c.selected;
-    const config = c.mode.config;
-    const project = c.tree.by[c.mode.project];
-    const scope = config.projects[project.id] ?? "off";
-    const hidden = config.hidden[n.id];
-    const view = n.native && context.neighborhood(c.tree, n, config);
-    const w = c.side - 2 * pad;
-    const width = Math.floor((w - 12) / 3);
-    const count = c.edit.Text().trim().length;
-    return ui.col(
-        { w, gap: 11 },
-        [
-            caption("AI CONTEXT  /  " + (c.live ? "LOCAL" : "SAMPLE")),
-            text("Project: " + project.name, 15, ink, w),
-            ui.row(
-                { w, gap: 6 },
-                context.scopes.map((value, i) => {
-                    const title = ["Off", "Project", "Linked"][i];
-                    const active = value === scope;
-                    return control(
-                        "AI context: " + title,
-                        () => c.send("context-scope", value),
-                        { w: width, border: active ? accent : rail, fill: active ? palette.panel : panel },
-                        [text(title, 14, active ? accent : soft)]
-                    );
-                })
-            ),
-            paragraph(
-                scope === "off"
-                    ? "Sharing is off for this project. Saved notes stay local."
-                    : "The model receives related chat titles, run status and saved notes. Transcripts stay private." +
-                          (scope === "linked"
-                              ? " Direct links work when both projects choose Linked."
-                              : " Other projects are excluded."),
-                14,
-                soft,
-                w
-            ),
-            n.native &&
-                control(
-                    hidden ? "Include this chat in AI context" : "Hide this chat from AI context",
-                    () => c.send("context-hide"),
-                    { w, border: hidden ? accent : rail, fill: panel },
-                    [
-                        text(
-                            hidden ? "Hidden · Include this chat" : "Hide this chat from AI context",
-                            14,
-                            hidden ? accent : ink
-                        ),
-                    ]
-                ),
-            ui.row({ w, align: "center" }, [
-                caption(n.native ? "CHAT NOTE" : "PROJECT NOTE"),
-                space(),
-                text(count + "/" + context.limit, 12, count > context.limit ? accent : soft),
-            ]),
-            ui.field({
-                key: "context-note",
-                label: "Goal, decision or finding",
-                editor: c.edit,
-                w,
-                h: 92,
-                multiline: true,
-                placeholder: "Goal, decision or finding",
-                keys: ["Escape"],
-                onSubmit: () => c.send("context-save"),
-            }),
-            ui.row({ w, gap: 8 }, [
-                control("Save AI context", () => c.send("context-save"), { w: 96, fill: palette.blue }, [
-                    text("Save", 14, ink),
-                ]),
-                control("Cancel", () => c.send("cancel"), { px: 12 }, [text("Cancel", 14, soft)]),
-            ]),
-            !c.live && paragraph("Sample only. These changes never reach a model.", 13, accent, w),
-            n.native && hidden && paragraph("This chat neither receives nor shares map context.", 14, soft, w),
-            !n.native &&
-                scope !== "off" &&
-                paragraph("This note applies to every included chat in this project.", 14, soft, w),
-            view && caption("RELATED CHATS AFTER SAVE"),
-            view &&
-                !view.ancestors.length &&
-                !view.children.length &&
-                !view.siblings.length &&
-                !view.connections.length &&
-                text("No shared relatives", 14, soft, w),
-            ...(view
-                ? ["ancestors", "children", "siblings", "connections"].flatMap((group) => {
-                      const items = view[group];
-                      if (!items.length) return [];
-                      return [
-                          text(group.toUpperCase() + " · " + items.length, 12, soft, w),
-                          ...items.slice(0, 3).map((item) => text(item.name, 14, ink, w)),
-                      ];
-                  })
-                : []),
-        ].filter(Boolean)
-    );
-}
-
 function inspector(c) {
     const n = c.selected,
         color = n.color,
@@ -678,6 +576,7 @@ function inspector(c) {
           : "Set parent on map";
     const editing = ["rename", "add", "child"].includes(c.mode.kind);
     const sharing = c.mode.kind.startsWith("context") && c.mode.id === n.id;
+    const overview = c.frame.overview;
     const send = c.send;
     const type = n.local
         ? "Local topic"
@@ -748,6 +647,11 @@ function inspector(c) {
                 text(c.mode.kind === "creating" ? "Creating…" : "New child", 15, ink),
             ]),
         editing && editor(c),
+        !editing &&
+            (overview?.waiting || overview?.alerts) > 0 &&
+            control("Review decisions", () => send("context", "decisions"), { w: inner, h: 34, border: accent }, [
+                text(overview.waiting + " pending · " + overview.alerts + " to review", 14, accent, inner - 10),
+            ]),
         c.tree.native &&
             c.local &&
             n.parent &&
@@ -866,7 +770,11 @@ function inspector(c) {
                         "info-" +
                         n.id +
                         "-" +
-                        (sharing ? "context" : c.mode.kind === "choose-topic" ? "choose" : "read"),
+                        (sharing
+                            ? c.mode.page?.kind + "-" + (c.mode.page?.offset ?? 0)
+                            : c.mode.kind === "choose-topic"
+                              ? "choose"
+                              : "read"),
                     w,
                     grow: 1,
                     minH: 0,
@@ -876,7 +784,7 @@ function inspector(c) {
                     pb: 24,
                 },
                 sharing
-                    ? [header, contextEditor(c)]
+                    ? [header, sharingPanel.render(c, inner)]
                     : c.mode.kind === "choose-topic"
                       ? [header, destinations(c)]
                       : content
@@ -1052,6 +960,11 @@ function render(view, c) {
                                     c.mode.kind,
                                     c.mode.id,
                                     c.mode.project,
+                                    c.mode.revision,
+                                    f.overview?.waiting,
+                                    f.overview?.alerts,
+                                    c.memory?.version(),
+                                    c.incomplete,
                                     c.mode.config?.projects[c.mode.project],
                                     c.mode.config?.hidden[c.selected.id],
                                     c.local,

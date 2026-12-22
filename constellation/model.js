@@ -23,6 +23,7 @@ function initial() {
         added: [],
         membership: {},
         connections: [],
+        connectionIDs: {},
         order: {},
     };
 }
@@ -62,6 +63,8 @@ function restore(data, source) {
             if (seen.has(key)) continue;
             seen.add(key);
             s.connections.push(ids);
+            const stamp = data.connectionIDs?.[key];
+            if (Number.isFinite(stamp)) s.connectionIDs[key] = stamp;
         }
     }
     if (!native && Array.isArray(data.added)) {
@@ -201,21 +204,25 @@ function conversations(state, source) {
         neighbors.get(a).push(by[b]);
         neighbors.get(b).push(by[a]);
     }
-    return { native: true, by, list, links, related: (node) => neighbors.get(node.id) ?? [] };
+    const generation = (from, to) => state.connectionIDs[JSON.stringify([from.id, to.id].sort())];
+    return { native: true, by, list, links, related: (node) => neighbors.get(node.id) ?? [], generation };
 }
 
 function canConnect(node, other) {
     return !!(node?.native && other?.native && node.projectKey !== other.projectKey);
 }
 
-function connection(state, node, other, add) {
+function connection(state, node, other, add, stamp) {
     if (!canConnect(node, other)) return false;
     const [a, b] = [node.id, other.id].sort();
     const index = state.connections.findIndex((pair) => pair[0] === a && pair[1] === b);
     if ((index >= 0) === add) return false;
-    state.connections = add
-        ? [...state.connections, [a, b]]
-        : state.connections.filter((_, i) => i !== index);
+    // Recreating a removed link starts a new permission boundary. Undo restores
+    // the original generation along with the original pair.
+    const key = JSON.stringify([a, b]);
+    if (add) state.connectionIDs[key] = stamp;
+    else delete state.connectionIDs[key];
+    state.connections = add ? [...state.connections, [a, b]] : state.connections.filter((_, i) => i !== index);
     return true;
 }
 

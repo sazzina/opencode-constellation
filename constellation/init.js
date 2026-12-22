@@ -6,12 +6,15 @@ const workspace = require("./workspace");
 const storage = require("./storage");
 const organize = require("./organize");
 const context = require("./context");
+const sharing = require("./sharing");
+const review = require("./review");
 
 module.exports = plugin.defineWindow((ctx) => {
     const App = ctx.GetService("App");
     const signal = ctx.CreateSignal();
     const search = ctx.CreateEditor("");
     const edit = ctx.CreateEditor("");
+    let memory;
     const cache = {};
     const startup = App.Arg("constellation");
     let open = ["open", "sessions", "topics"].includes(startup);
@@ -186,19 +189,38 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // Sharing has its own file. A layout save (including a partial session
     // index) must never overwrite a privacy choice or an unrelated note.
-    function openContext(node) {
+    function contextFile() {
+        return native.live() ? "context-v1.json" : "sample-context-v1.json";
+    }
+
+    function openContext(node, section = "settings") {
         const project = tree.by[node.projectKey ?? node.id];
         if (!tree.native || !project.parent || (native.live() && Servers.Current() !== "local")) return;
-        const file = native.live() ? "context-v1.json" : "sample-context-v1.json";
+        if (!memory) memory = review.create(ctx, refresh, warn, send);
+        const file = contextFile();
         const request = { kind: "context-loading", id: node.id };
         mode = request;
         refresh();
         task.spawn(async () => {
             try {
                 const raw = await App.ReadDataFileAsync(file);
+                const pending = await review.pending(App, native.live()).catch(() => null);
                 if (mode !== request) return;
                 const config = context.settings(raw == null ? null : JSON.parse(raw));
-                mode = { kind: "context", id: node.id, project: project.id, config, file };
+                source.suggestions = pending ?? [];
+                mode = {
+                    kind: "context",
+                    id: node.id,
+                    project: project.id,
+                    config,
+                    file,
+                    original: raw,
+                    page: { kind: section },
+                    revision: ++revision,
+                    removals: [],
+                    pending: (pending ?? []).filter((item) => review.relevant(item, node, tree)),
+                };
+                if (!pending) warn("Could not read pending suggestions.");
                 edit.SetText(context.note(config, node) ?? "");
                 refresh();
             } catch {
@@ -211,11 +233,14 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function saveContext(node) {
         if (mode.kind !== "context" || mode.id !== node.id || mode.project !== (node.projectKey ?? node.id)) return;
+        if (mode.page.kind === "write") return warn("Approve or discard this draft first.");
         const text = edit.Text().trim();
         if (text.length > context.limit) return warn("Shorten the note to " + context.limit + " characters.");
         const draft = mode;
+        const entry = source;
         const config = draft.config;
         config.names[draft.project] = tree.by[draft.project].name;
+        config.projects[draft.project] = context.scope(config, draft.project);
         if (text) config.notes[node.id] = { project: draft.project, text };
         else delete config.notes[node.id];
         const request = { kind: "context-saving", id: node.id };
@@ -223,7 +248,23 @@ module.exports = plugin.defineWindow((ctx) => {
         edit.Blur();
         refresh();
         task.spawn(async () => {
+            const latest = await App.ReadDataFileAsync(draft.file).catch(() => false);
+            if (latest !== draft.original) {
+                if (mode === request) {
+                    mode = draft;
+                    warn("Settings changed. Cancel and reopen AI context before saving.");
+                }
+                return;
+            }
             const result = await App.WriteDataFileAsync(draft.file, JSON.stringify(config)).catch(() => null);
+            if (result?.ok) {
+                entry.sharing = config;
+                for (const file of draft.removals) {
+                    const deleted = await App.DeleteDataFileAsync(file).catch(() => false);
+                    if (deleted) entry.suggestions = entry.suggestions.filter((item) => item.file !== file);
+                    else warn("Saved, but a suggestion could not be removed.");
+                }
+            }
             if (mode !== request) return;
             if (!result?.ok) {
                 mode = draft;
@@ -289,6 +330,20 @@ module.exports = plugin.defineWindow((ctx) => {
             flow = require("./flow").create(Shaders);
         }
         source = getSource(key);
+        if (key === "native" && (!native.live() || Servers.Current() === "local")) {
+            const entry = source;
+            task.spawn(async () => {
+                try {
+                    const raw = await App.ReadDataFileAsync(contextFile());
+                    entry.sharing = context.settings(raw == null ? null : JSON.parse(raw));
+                    entry.suggestions = await review.pending(App, native.live()).catch(() => []);
+                    refresh();
+                } catch {
+                    entry.sharing = null;
+                    warn("Could not read AI context settings.");
+                }
+            });
+        }
         traffic.watch(key === "native" && native.live() ? Servers.Current() : null);
         if (key === "native") {
             if (native.live()) {
@@ -329,6 +384,7 @@ module.exports = plugin.defineWindow((ctx) => {
             settle();
             search.Blur();
             edit.Blur();
+            memory?.blur();
             mode = { kind: "browse" };
             gesture = { kind: "idle" };
         }
@@ -474,7 +530,7 @@ module.exports = plugin.defineWindow((ctx) => {
             return refresh();
         }
         const linking = gesture.kind === "link-session";
-        const hit = linking ? organize.handleAt(frame, e)?.point ?? map.hit(frame, e, true) : null;
+        const hit = linking ? (organize.handleAt(frame, e)?.point ?? map.hit(frame, e, true)) : null;
         const drop = organize.target(frame, tree, state, node, e, hit, linking);
         if (kind === "move") {
             gesture.drop = drop;
@@ -504,7 +560,11 @@ module.exports = plugin.defineWindow((ctx) => {
         const scope = state.scope;
         const camera = state.camera;
         const selected = state.selected;
-        if (!organize.apply(drop, drag, frame, tree, state)) return refresh();
+        if (!organize.apply(drop, drag, frame, tree, state, System.Now())) return refresh();
+        if (drop.kind === "connect" && (!native.live() || Servers.Current() === "local")) {
+            state.selected = drop.node.id;
+            inspector = true;
+        }
         if (drop.kind !== "move") rebuild();
         const layoutChanged = drop.kind !== "connect" && drop.kind !== "disconnect";
         if (layoutChanged && scope === state.scope && Object.keys(state.pins).length) {
@@ -675,15 +735,73 @@ module.exports = plugin.defineWindow((ctx) => {
         const before = model.depth(state, tree);
         switch (kind) {
             case "context":
-                return openContext(n);
+                return openContext(n, value);
+            case "context-page":
+                if (mode.kind !== "context") return;
+                edit.Blur();
+                memory?.blur();
+                if (edit.Text().trim()) mode.config.notes[n.id] = { project: mode.project, text: edit.Text().trim() };
+                else delete mode.config.notes[n.id];
+                mode.page = value;
+                mode.revision = ++revision;
+                return refresh();
+            case "context-default":
+                if (mode.kind !== "context" || !["off", "project"].includes(value)) return;
+                if (native.live() && source.index?.kind !== "ready") return warn("Refresh sessions first.");
+                // Changing the default must leave every project already on the map alone.
+                for (const project of tree.by.root.children) {
+                    if (!mode.config.projects[project.id]) mode.config.projects[project.id] = mode.config.defaults;
+                }
+                mode.config.defaults = value;
+                mode.revision = ++revision;
+                return refresh();
+            case "context-access": {
+                if (mode.kind !== "context" || !n.native) return;
+                const other = tree.by[value.id];
+                if (!tree.related(n).includes(other)) return;
+                if (value.receive) context.grant(tree, mode.config, other, n, value.receive);
+                if (value.send) context.grant(tree, mode.config, n, other, value.send);
+                mode.revision = ++revision;
+                return refresh();
+            }
+            case "context-decision": {
+                if (mode.kind !== "context" || !n.native) return;
+                const other = tree.by[value.id];
+                if (!tree.related(n).includes(other)) return;
+                const config = mode.config;
+                const level = context.permission(tree, config, n, other);
+                if (
+                    level === "none" ||
+                    !config.decisions.some((r) => r.id === value.decision && r.source === n.id && r.status === "active")
+                )
+                    return;
+                const ids = context.selected(tree, config, n, other);
+                context.grant(
+                    tree,
+                    config,
+                    n,
+                    other,
+                    level,
+                    ids.includes(value.decision) ? ids.filter((id) => id !== value.decision) : [...ids, value.decision]
+                );
+                mode.revision = ++revision;
+                return refresh();
+            }
+            case "review":
+                if (mode.kind !== "context" || n.id !== mode.id) return;
+                memory.step(mode, n, value);
+                mode.revision = ++revision;
+                return refresh();
             case "context-scope":
                 if (mode.kind !== "context" || !context.scopes.includes(value)) return;
                 mode.config.projects[mode.project] = value;
+                mode.revision = ++revision;
                 return refresh();
             case "context-hide":
                 if (mode.kind !== "context" || !n.native || n.id !== mode.id) return;
                 if (mode.config.hidden[n.id]) delete mode.config.hidden[n.id];
                 else mode.config.hidden[n.id] = true;
+                mode.revision = ++revision;
                 return refresh();
             case "context-save":
                 return saveContext(n);
@@ -708,6 +826,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 search.SetText("");
                 search.Blur();
                 edit.Blur();
+                memory?.blur();
                 mode = { kind: "browse" };
                 return refresh();
             case "sources":
@@ -834,6 +953,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 return refresh();
             case "cancel":
                 edit.Blur();
+                memory?.blur();
                 mode = { kind: "browse" };
                 return refresh();
             case "commit": {
@@ -924,7 +1044,15 @@ module.exports = plugin.defineWindow((ctx) => {
             const query = search.Text().trim().toLowerCase();
             const content = view.Memo(
                 "workspace",
-                [width, height, signal.Version(), search.Version(), edit.Version(), view.reducedMotion].join("-"),
+                [
+                    width,
+                    height,
+                    signal.Version(),
+                    search.Version(),
+                    edit.Version(),
+                    memory?.version(),
+                    view.reducedMotion,
+                ].join("-"),
                 () => {
                     results = query
                         ? tree.list
@@ -948,6 +1076,17 @@ module.exports = plugin.defineWindow((ctx) => {
                     );
                     frame.loading = source.index?.kind === "loading";
                     frame.native = tree.native;
+                    const local = !native.live() || Servers.Current() === "local";
+                    const config = mode.kind === "context" ? mode.config : source.sharing;
+                    if (inspector && tree.native && local && config && state.selected !== "root") {
+                        frame.overview = sharing.overview(
+                            tree,
+                            tree.by[state.selected],
+                            config,
+                            mode.pending ?? source.suggestions ?? [],
+                            System.Now()
+                        );
+                    }
                     if (gesture.kind === "link-session" || gesture.kind === "move-session") {
                         frame.drop = gesture.drop;
                         if (gesture.kind === "move-session") organize.movePreview(frame, gesture, state);
@@ -976,6 +1115,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ),
                         search,
                         edit,
+                        memory,
                         send,
                         state,
                         frame,
@@ -989,7 +1129,8 @@ module.exports = plugin.defineWindow((ctx) => {
                         query,
                         source: source.key,
                         live: native.live(),
-                        local: !native.live() || Servers.Current() === "local",
+                        local,
+                        incomplete: native.live() && source.index?.kind !== "ready",
                         canCreate:
                             inspector && source.index?.kind === "ready" && native.canCreate(tree.by[state.selected]),
                     });

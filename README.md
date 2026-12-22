@@ -107,15 +107,30 @@ A **child** starts with fresh context. OpenCode can report its result back to th
 
 ## AI context
 
-Right-click a project or conversation and choose **AI context**. Pick a sharing level for the whole project, then choose **Save**:
+Right-click a project or conversation and choose **AI context**. Pick a sharing level for the whole project, then choose **Save all**. Under **Settings → Default for new projects**, choose Off or Project once. Changing this setting preserves the modes of projects already on the map. Unlisted projects inherit the default, and new chats inherit their project’s mode.
 
 - **Off** (default): keep notes local and omit the map from model requests.
 - **Project**: share the project and current chat, their notes, and nearby chat titles, run status and notes. The AI sees ancestors, direct children and siblings with a common conversation parent. Independent roots stay separate.
-- **Linked**: also share directly connected chats when both projects choose Linked. A connection gives no access to the other project’s remaining tree or project note.
+- **Linked**: also share directly connected chats in the directions you enable when both projects choose Linked. A connection gives no access to the other project’s remaining tree or project note.
 
 Use a **project note** for the overall goal. Use a **chat note** for a decision or finding, such as “All joint angles use radians.” Each holds up to 600 characters. Clear a note and save to remove it. **Hide this chat from AI context** excludes it in both directions and stops the ancestor path there.
 
-The server uses the requesting chat even with the map closed. It includes up to three entries per group and short note excerpts. The AI can call `constellation_context` for full notes and more entries, eight at a time. The lookup stores a receipt and supplies the details to the next model request only. The plugin never reads other chats’ messages to generate notes.
+**Preview** shows what the chat receives automatically, what is available on request, and which chats can read the full note. On the map, gold marks the selected chat, green marks nearby chats, blue marks linked sources, purple marks decision sources and gray marks excluded chats. Refresh sessions if the index is incomplete.
+
+**Links** lets you choose a direction for each connection. New connections start as map references. Enable **Receive** only for a dependency, **Send** only to provide information, or both for collaboration. **Title** includes the project name and run status. **+ Note** also permits the full chat note. **None** clears decision access in that direction. Existing 0.2 links between Linked projects keep their previous two-way access. Switching to Project pauses cross-project sharing; returning to Linked restores saved permissions. Removing and recreating a link starts fresh.
+
+### Shared decisions
+
+During an enabled conversation the AI can use `constellation_propose` to suggest a decision for review. This can add a tool step. Its arguments can appear in the source chat. Proposals stay in a local inbox until you act. The plugin never scans old chats for decisions, sends prompts to related chats or automatically approves a suggestion. Turn suggestions off per project under **Settings**. The inbox holds up to 128 pending suggestions.
+
+1. Open **Decisions** from a project or chat. Review a suggestion or choose **Add decision** in the source chat.
+2. Enter a consistent topic (for example, “Distance unit”), a value (“metres”) and an optional reason. Choose nearby chats or the whole project and a review interval of 30, 90 or 180 days.
+3. Choose **Approve in draft → Save all**. Changes across tabs remain drafts until saved. The source title and reason are shareable.
+4. To share a specific decision outside the project, open **Links** on its source chat, set **Send** to at least Title and select that decision. Replacements need a new selection.
+
+Pin important decisions or confirm, replace or retire them. Different values under the same topic trigger a possible conflict. Topic comparison ignores case and repeated spaces. Free-form notes and messages are outside this check. The project inspector compares all branches; the AI sees only decisions available to its chat. Overdue or conflicting values are withheld from automatic context and flagged in detail lookups.
+
+The server uses the requesting chat even with the map closed. It includes up to three entries per group and short note excerpts. The AI can call `constellation_context` for full allowed notes, decisions and more entries, eight at a time. The lookup stores a receipt and supplies the details to the next model request only.
 
 AI context works with the local OpenCode V2 server and the stable Desktop profile on the same machine. A GUI-only preview does not load the server hook. Sample settings are isolated. The selected model provider receives shared data, including in other clients of that server. Turning sharing off stops future injection; it cannot retract prior requests or remove information already quoted in replies.
 
@@ -128,7 +143,7 @@ AI context works with the local OpenCode V2 server and the stable Desktop profil
 
 Opening the map reads project and session metadata from your active OpenCode server, which may be remote. Opening a conversation lets OpenCode load the transcript. Constellation has no analytics or separate backend.
 
-Layout files stay in the desktop’s plugin data directory. They can include server and session identifiers, working directory paths, pins and local links. The server plugin reads the local `native-v3.json` layout and `context-v1.json` sharing choices and notes. Child drafts stay in window memory. Avoid posting screenshots of private projects in public issues.
+Layout files stay in the desktop’s plugin data directory. They can include server and session identifiers, working directory paths, pins and local links. The server plugin reads the local `native-v3.json` layout and `context-v1.json` sharing choices, notes and decisions. It writes pending suggestions in `proposals/`. Child drafts stay in window memory. Avoid posting screenshots of private projects in public issues.
 
 ## Updates and troubleshooting
 
