@@ -353,9 +353,9 @@ module.exports = plugin.defineWindow((ctx) => {
         if (entering || leaving) travel(entering ? "entering" : "leaving", before, previous);
     }
 
-    function fit() {
+    function fit(layout = frame) {
         const cam = state.camera;
-        const points = frame.points.filter((p) => !p.hidden);
+        const points = layout.points.filter((p) => !p.hidden);
         if (!points.length) {
             state.camera = nav.home();
             return;
@@ -369,14 +369,38 @@ module.exports = plugin.defineWindow((ctx) => {
         const top = Math.min(...ys) - radius,
             bottom = Math.max(...ys) + radius;
         const ratio = Math.min(
-            ((frame.contentWidth ?? frame.width) - 230) / (right - left || 1),
-            (frame.height - 165) / (bottom - top || 1)
+            ((layout.contentWidth ?? layout.width) - 230) / (right - left || 1),
+            (layout.height - 165) / (bottom - top || 1)
         );
         state.camera = {
-            x: cam.x + ((left + right) / 2 - frame.mid.x) / frame.scale,
-            y: cam.y + ((top + bottom) / 2 - frame.mid.y) / frame.scale,
+            x: cam.x + ((left + right) / 2 - layout.mid.x) / layout.scale,
+            y: cam.y + ((top + bottom) / 2 - layout.mid.y) / layout.scale,
             zoom: model.clamp(cam.zoom * ratio, 0.28, 1),
         };
+    }
+
+    function arrange() {
+        settle();
+        hover = null;
+        const clusters = state.view === "clusters";
+        const offsets = clusters ? state.clusterOffsets : state.offsets;
+        // Tree drags also displace collapsed descendants. Cluster drags only
+        // affect the direct children of the current scope.
+        for (const id of Object.keys(offsets)) {
+            const node = tree.by[id];
+            if (!node || state.pins[id] || id === state.scope) continue;
+            if (clusters ? node.parent === state.scope : node.path.includes(state.scope)) delete offsets[id];
+        }
+        state.camera = nav.home();
+        const layout = () => map.layout(state, tree, frame.width, frame.height, flight, false, detail);
+        const arranged = layout();
+        fit(arranged);
+        // Auto detail can collapse a large tree after fitting. Center the
+        // resulting rows without zooming back into the previous detail level.
+        if (!clusters && model.depth(state, tree) !== arranged.level) {
+            fit(layout());
+            state.camera.zoom = Math.min(model.treeDetailZoom - 0.01, state.camera.zoom);
+        }
     }
 
     function pointer(kind, e) {
@@ -491,7 +515,7 @@ module.exports = plugin.defineWindow((ctx) => {
             if (kind === "down") {
                 const hit = map.hit(frame, value);
                 if (!hit || !hit.node.path.includes(state.scope)) return;
-            } else if (!["escape", "focus", "parent", "view", "visit", "open"].includes(kind)) return;
+            } else if (!["escape", "focus", "parent", "view", "visit", "open", "arrange"].includes(kind)) return;
             settle();
         }
         if (kind === "down" || kind === "move" || kind === "up") return pointer(kind, value);
@@ -576,6 +600,9 @@ module.exports = plugin.defineWindow((ctx) => {
                 break;
             case "fit":
                 fit();
+                break;
+            case "arrange":
+                arrange();
                 break;
             case "wheel":
                 zoom(Math.exp(model.clamp(value.dy * 0.003, -0.28, 0.28)), value.x, value.y);

@@ -205,7 +205,7 @@ function controls(c) {
     const canAnimate = s.view === "clusters" && c.frame.motion && c.frame.shader;
     const cameraWidth = canAnimate ? 210 : 173;
     const buttons = ui.row(
-        { key: "camera", ...style, w: cameraWidth, pin: { left: 18, bottom: 18 }, gap: 2 },
+        { key: "camera", ...style, w: cameraWidth, gap: 2 },
         [
             chamfer.plate(cameraWidth, style.h, palette.surface + "F7", rail, 5),
             icon("minus", "Zoom out", () => send("zoom", 0.8)),
@@ -223,6 +223,28 @@ function controls(c) {
         ].filter(Boolean)
     );
     const isTree = s.view === "tree";
+    const compact = c.frame.width < (isTree ? 450 : 400);
+    const arrange = control(
+        "Auto-arrange",
+        () => send("arrange"),
+        {
+            w: compact ? 44 : 136,
+            h: style.h,
+            fill: panel,
+            border: rail,
+            help: isTree
+                ? "Auto-arrange unpinned branches and fit the tree"
+                : "Auto-arrange unpinned clusters and fit the map",
+        },
+        [
+            art.symbol("arrange", 18, accent),
+            !compact && retro.text("Auto-arrange", { size: 14, color: ink }),
+        ].filter(Boolean)
+    );
+    const tools = ui.row(
+        { key: "map-tools", pin: { left: 18, bottom: 18 }, gap: 10, align: "center" },
+        [buttons, arrange, isTree && treeControls.direction(c, control, style)].filter(Boolean)
+    );
     const autoMode = (isTree ? s.detail : s.layers) === "auto";
     const auto = control(
         "Auto detail",
@@ -236,7 +258,7 @@ function controls(c) {
         },
         [retro.text("Auto", { size: 14, color: autoMode ? accent : soft })]
     );
-    const narrow = c.frame.width < 515;
+    const narrow = c.frame.width < cameraWidth + 450;
     const detail = isTree
         ? treeControls.rail(c, auto)
         : ui.row(
@@ -283,12 +305,14 @@ function controls(c) {
             : isTree
               ? "Click to open · Shift-click to inspect"
               : "Click to open · Scroll to explore · Shift-click to inspect";
+    const legendLeft = 18 + cameraWidth + 146 + (isTree ? 225 : 0) + 18;
+    const legendWidth = c.frame.width - legendLeft - (isTree ? 90 : 288) - (showLinks ? 160 : 0);
     const legend =
-        c.frame.width >= (c.source === "native" ? (isTree ? 820 : 952) : showLinks ? 825 : 710) &&
+        legendWidth >= (c.source === "native" ? 300 : 145) &&
         ui.row(
             {
                 key: "legend",
-                pin: { left: isTree ? 435 : canAnimate ? 246 : 207, bottom: 29 },
+                pin: { left: legendLeft, bottom: 29 },
                 gap: 8,
                 align: "center",
                 h: 22,
@@ -312,7 +336,7 @@ function controls(c) {
                             : "Select a conversation",
                     14,
                     soft,
-                    c.frame.width - (isTree ? 550 : 540)
+                    legendWidth
                 ),
                 showLinks &&
                     ui.box({
@@ -325,7 +349,7 @@ function controls(c) {
                 showLinks && text("Shared reference", 11.5, soft),
             ].filter(Boolean)
         );
-    return [buttons, isTree && treeControls.direction(c, control, style), detail, legend].filter(Boolean);
+    return [tools, detail, legend].filter(Boolean);
 }
 
 function group(name, count) {

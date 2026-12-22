@@ -6,14 +6,13 @@ const retro = require("./retro");
 
 // Match the map's axis, with labels always upright.
 function direction(c, control, style) {
-    const compact = c.frame.width < 535;
+    const compact = c.frame.width < 580;
     const width = compact ? 82 : 215;
     return ui.row(
         {
             key: "tree-direction",
             ...style,
             w: width,
-            pin: { left: 201, bottom: 18 },
             gap: 2,
         },
         [

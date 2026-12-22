@@ -88,6 +88,7 @@ Drag the card to move it. Click empty space on it to open the full map. The swit
 | What you want to do | How |
 | --- | --- |
 | Return to a chat | Click its star, node, label, or search result. |
+| Tidy the map | Click **Auto-arrange** beside the zoom controls. It fits the current cluster level or tree, including collapsed branches when reopened. Pinned positions, parent links and the other view’s layout stay intact. |
 | Find a recent chat | Open the recent sessions menu in the full map’s top bar. |
 | See where it came from | Shift-click or right-click a conversation to inspect its project, parent and children. |
 | Follow one branch | Choose **Focus** in the inspector. Use the back arrow or **Esc** to step out. |

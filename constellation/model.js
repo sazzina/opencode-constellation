@@ -1,5 +1,6 @@
 const palette = require("./palette");
 const navigation = require("./navigation");
+const treeDetailZoom = 0.72;
 
 function initial() {
     return {
@@ -30,7 +31,7 @@ function clamp(n, min, max) {
 function depth(state, tree) {
     const z = state.camera.zoom;
     if (state.view === "tree") {
-        const auto = z < 0.72 ? 1 : state.scope === "root" && z < 1.24 ? 2 : 3;
+        const auto = z < treeDetailZoom ? 1 : state.scope === "root" && z < 1.24 ? 2 : 3;
         const first = tree.native && state.scope === "root" ? 1 : 0;
         return Math.min(tree.by[state.scope].levels, Math.max(first, state.detail === "auto" ? auto : state.detail));
     }
@@ -255,4 +256,4 @@ function add(state, model, parent, name) {
     return id;
 }
 
-module.exports = { initial, restore, build, clamp, depth, add, canParent };
+module.exports = { initial, restore, build, clamp, depth, treeDetailZoom, add, canParent };
